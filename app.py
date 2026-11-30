@@ -18,8 +18,8 @@ from day2.task2 import SPECIES_CATALOG, WATER_STANDARDS
 from day5.task5 import HATCHERY_SOPS
 from day6.task6 import graph, check_water_parameters, calculate_batch_math, get_stage_feeding_regime, get_disease_biosecurity_sop
 
-HOST = "127.0.0.1"
-PORT = 5000
+HOST = os.environ.get("HOST", "0.0.0.0")
+PORT = int(os.environ.get("PORT", 5000))
 
 class ThreadedHTTPServer(ThreadingMixIn, HTTPServer):
     daemon_threads = True
@@ -1469,7 +1469,9 @@ HTML_TEMPLATE = """<!DOCTYPE html>
 
 def run_server():
     global PORT
-    for try_port in [5000, 8000, 8888, 9000]:
+    assigned_port = int(os.environ.get("PORT", 5000))
+    ports_to_try = [assigned_port, 5000, 8000, 8080, 8888, 9000] if assigned_port != 5000 else [5000, 8000, 8080, 8888, 9000]
+    for try_port in ports_to_try:
         try:
             server_address = (HOST, try_port)
             httpd = ThreadedHTTPServer(server_address, HatcheryAppHandler)
