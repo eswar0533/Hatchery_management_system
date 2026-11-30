@@ -1,0 +1,245 @@
+# DriveReady OPC 2026 - Agentic AI in Aquaculture
+# Roll Number: 24P31A4281
+# Relational Database Layer (SQLite)
+# Domain: Hanuman Sri Hatcharies / Coastal Andhra Pradesh
+
+import sqlite3
+import os
+import json
+from datetime import datetime
+from typing import List, Dict, Any, Optional
+
+DB_PATH = os.path.join(os.path.dirname(__file__), "hatchery.db")
+
+def get_connection() -> sqlite3.Connection:
+    conn = sqlite3.connect(DB_PATH)
+    conn.row_factory = sqlite3.Row
+    return conn
+
+def init_db():
+    """Initializes all relational SQL tables with constraints and indexes."""
+    with get_connection() as conn:
+        cursor = conn.cursor()
+
+        # 1. Seed Bookings Table
+        cursor.execute("""
+            CREATE TABLE IF NOT EXISTS seed_bookings (
+                id INTEGER PRIMARY KEY AUTOINCREMENT,
+                booking_id TEXT UNIQUE NOT NULL,
+                farmer_name TEXT NOT NULL,
+                phone TEXT NOT NULL,
+                district TEXT NOT NULL,
+                species TEXT NOT NULL,
+                pl_stage TEXT NOT NULL,
+                quantity_lakhs REAL NOT NULL,
+                delivery_date TEXT NOT NULL,
+                pcr_status TEXT DEFAULT 'VERIFIED_NEGATIVE',
+                estimated_price_inr REAL,
+                status TEXT DEFAULT 'CONFIRMED',
+                created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP
+            )
+        """)
+
+        # 2. Water Quality Logs Table
+        cursor.execute("""
+            CREATE TABLE IF NOT EXISTS water_logs (
+                id INTEGER PRIMARY KEY AUTOINCREMENT,
+                tank_id TEXT NOT NULL,
+                temperature REAL NOT NULL,
+                salinity REAL NOT NULL,
+                ph REAL NOT NULL,
+                dissolved_oxygen REAL NOT NULL,
+                ammonia REAL NOT NULL,
+                status TEXT NOT NULL,
+                diagnosis TEXT,
+                logged_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP
+            )
+        """)
+
+        # 3. Batch Production Calculator History Table
+        cursor.execute("""
+            CREATE TABLE IF NOT EXISTS batch_production (
+                id INTEGER PRIMARY KEY AUTOINCREMENT,
+                batch_code TEXT UNIQUE NOT NULL,
+                tank_count INTEGER NOT NULL,
+                tank_volume_liters REAL NOT NULL,
+                stocking_density REAL NOT NULL,
+                total_water_volume_liters REAL NOT NULL,
+                initial_nauplii_stocked REAL NOT NULL,
+                survival_rate_percent REAL NOT NULL,
+                estimated_pl_production REAL NOT NULL,
+                created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP
+            )
+        """)
+
+        # 4. Multi-Agent Conversation History Table
+        cursor.execute("""
+            CREATE TABLE IF NOT EXISTS chat_history (
+                id INTEGER PRIMARY KEY AUTOINCREMENT,
+                session_id TEXT DEFAULT 'default_session',
+                role TEXT NOT NULL,
+                department TEXT,
+                intent TEXT,
+                message TEXT NOT NULL,
+                created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP
+            )
+        """)
+
+        # 5. Pre-seed initial bookings if empty
+        cursor.execute("SELECT COUNT(*) AS cnt FROM seed_bookings")
+        if cursor.fetchone()["cnt"] == 0:
+            initial_bookings = [
+                ("HS-2026-001", "K. Venkata Rao", "9848022334", "Konaseema", "Litopenaeus vannamei", "PL12", 5.0, "2026-12-10", "VERIFIED_NEGATIVE", 200000.0, "CONFIRMED"),
+                ("HS-2026-002", "M. Ramakrishna", "9440188765", "Krishna", "Litopenaeus vannamei", "PL10", 3.5, "2026-12-12", "VERIFIED_NEGATIVE", 131250.0, "CONFIRMED"),
+                ("HS-2026-003", "S. Narayana Murthy", "9849233441", "Bapatla", "Penaeus monodon", "PL15", 2.0, "2026-12-15", "VERIFIED_NEGATIVE", 150000.0, "CONFIRMED"),
+                ("HS-2026-004", "B. Subba Rao", "9490123456", "Nellore", "Litopenaeus vannamei", "PL12", 4.0, "2026-12-18", "VERIFIED_NEGATIVE", 160000.0, "CONFIRMED")
+            ]
+            cursor.executemany("""
+                INSERT INTO seed_bookings (booking_id, farmer_name, phone, district, species, pl_stage, quantity_lakhs, delivery_date, pcr_status, estimated_price_inr, status)
+                VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+            """, initial_bookings)
+
+        # 6. Pre-seed initial water log
+        cursor.execute("SELECT COUNT(*) AS cnt FROM water_logs")
+        if cursor.fetchone()["cnt"] == 0:
+            cursor.execute("""
+                INSERT INTO water_logs (tank_id, temperature, salinity, ph, dissolved_oxygen, ammonia, status, diagnosis)
+                VALUES ('LRT-Tank-01', 28.5, 32.0, 8.1, 6.2, 0.04, 'OPTIMAL', 'All parameters within safe biological thresholds for shrimp larvae.')
+            """)
+
+        conn.commit()
+
+# ==============================================================================
+# CRUD OPERATIONS & HELPERS
+# ==============================================================================
+
+def add_booking(farmer_name: str, phone: str, district: str, species: str, pl_stage: str, quantity_lakhs: float, delivery_date: str) -> Dict[str, Any]:
+    booking_id = f"HS-{datetime.now().strftime('%y%m%d%H%M%S')}"
+    # Calculate indicative price
+    unit_price = 400.0 if "vanna" in species.lower() else 750.0
+    total_price = quantity_lakhs * 100000 * (unit_price / 1000.0)
+
+    with get_connection() as conn:
+        cursor = conn.cursor()
+        cursor.execute("""
+            INSERT INTO seed_bookings (booking_id, farmer_name, phone, district, species, pl_stage, quantity_lakhs, delivery_date, pcr_status, estimated_price_inr, status)
+            VALUES (?, ?, ?, ?, ?, ?, ?, ?, 'VERIFIED_NEGATIVE', ?, 'CONFIRMED')
+        """, (booking_id, farmer_name, phone, district, species, pl_stage, quantity_lakhs, delivery_date, total_price))
+        conn.commit()
+        last_id = cursor.lastrowid
+        cursor.execute("SELECT * FROM seed_bookings WHERE id = ?", (last_id,))
+        return dict(cursor.fetchone())
+
+def get_all_bookings() -> List[Dict[str, Any]]:
+    with get_connection() as conn:
+        cursor = conn.cursor()
+        cursor.execute("SELECT * FROM seed_bookings ORDER BY id DESC")
+        return [dict(row) for row in cursor.fetchall()]
+
+def delete_booking(booking_id: int) -> bool:
+    with get_connection() as conn:
+        cursor = conn.cursor()
+        cursor.execute("DELETE FROM seed_bookings WHERE id = ? OR booking_id = ?", (booking_id, str(booking_id)))
+        conn.commit()
+        return cursor.rowcount > 0
+
+def add_water_log(tank_id: str, temp: float, sal: float, ph: float, do: float, ammonia: float, status: str, diagnosis: str) -> Dict[str, Any]:
+    with get_connection() as conn:
+        cursor = conn.cursor()
+        cursor.execute("""
+            INSERT INTO water_logs (tank_id, temperature, salinity, ph, dissolved_oxygen, ammonia, status, diagnosis)
+            VALUES (?, ?, ?, ?, ?, ?, ?, ?)
+        """, (tank_id, temp, sal, ph, do, ammonia, status, diagnosis))
+        conn.commit()
+        last_id = cursor.lastrowid
+        cursor.execute("SELECT * FROM water_logs WHERE id = ?", (last_id,))
+        return dict(cursor.fetchone())
+
+def get_recent_water_logs(limit: int = 20) -> List[Dict[str, Any]]:
+    with get_connection() as conn:
+        cursor = conn.cursor()
+        cursor.execute("SELECT * FROM water_logs ORDER BY id DESC LIMIT ?", (limit,))
+        return [dict(row) for row in cursor.fetchall()]
+
+def add_batch_calculation(tank_count: int, tank_volume: float, density: float, survival_rate: float) -> Dict[str, Any]:
+    total_vol = tank_count * tank_volume
+    initial_nauplii = total_vol * density
+    pl_output = initial_nauplii * (survival_rate / 100.0)
+    batch_code = f"BATCH-{datetime.now().strftime('%y%m%d%H%M')}"
+
+    with get_connection() as conn:
+        cursor = conn.cursor()
+        cursor.execute("""
+            INSERT INTO batch_production (batch_code, tank_count, tank_volume_liters, stocking_density, total_water_volume_liters, initial_nauplii_stocked, survival_rate_percent, estimated_pl_production)
+            VALUES (?, ?, ?, ?, ?, ?, ?, ?)
+        """, (batch_code, tank_count, tank_volume, density, total_vol, initial_nauplii, survival_rate, pl_output))
+        conn.commit()
+        last_id = cursor.lastrowid
+        cursor.execute("SELECT * FROM batch_production WHERE id = ?", (last_id,))
+        return dict(cursor.fetchone())
+
+def get_recent_batch_calculations(limit: int = 10) -> List[Dict[str, Any]]:
+    with get_connection() as conn:
+        cursor = conn.cursor()
+        cursor.execute("SELECT * FROM batch_production ORDER BY id DESC LIMIT ?", (limit,))
+        return [dict(row) for row in cursor.fetchall()]
+
+def log_chat_message(role: str, message: str, department: str = "", intent: str = "", session_id: str = "default_session"):
+    with get_connection() as conn:
+        cursor = conn.cursor()
+        cursor.execute("""
+            INSERT INTO chat_history (session_id, role, department, intent, message)
+            VALUES (?, ?, ?, ?, ?)
+        """, (session_id, role, department, intent, message))
+        conn.commit()
+
+def get_chat_history(session_id: str = "default_session", limit: int = 50) -> List[Dict[str, Any]]:
+    with get_connection() as conn:
+        cursor = conn.cursor()
+        cursor.execute("SELECT * FROM chat_history WHERE session_id = ? ORDER BY id ASC LIMIT ?", (session_id, limit))
+        return [dict(row) for row in cursor.fetchall()]
+
+def execute_custom_sql(query: str) -> Dict[str, Any]:
+    """Executes a custom SELECT query safely and returns column headers and rows."""
+    q_strip = query.strip()
+    if not q_strip.upper().startswith("SELECT"):
+        return {"error": "Only SELECT queries are permitted in the web SQL runner for safety."}
+    
+    with get_connection() as conn:
+        cursor = conn.cursor()
+        try:
+            cursor.execute(query)
+            columns = [col[0] for col in cursor.description] if cursor.description else []
+            rows = [list(row) for row in cursor.fetchall()]
+            return {"columns": columns, "rows": rows, "count": len(rows)}
+        except Exception as e:
+            return {"error": str(e)}
+
+def get_database_stats() -> Dict[str, Any]:
+    with get_connection() as conn:
+        cursor = conn.cursor()
+        cursor.execute("SELECT COUNT(*) AS total_bookings, COALESCE(SUM(quantity_lakhs), 0) AS total_lakhs, COALESCE(SUM(estimated_price_inr), 0) AS total_revenue FROM seed_bookings")
+        b_stats = dict(cursor.fetchone())
+
+        cursor.execute("SELECT COUNT(*) AS total_water_logs FROM water_logs")
+        w_stats = dict(cursor.fetchone())
+
+        cursor.execute("SELECT COUNT(*) AS total_batches FROM batch_production")
+        p_stats = dict(cursor.fetchone())
+
+        cursor.execute("SELECT COUNT(*) AS total_chats FROM chat_history")
+        c_stats = dict(cursor.fetchone())
+
+        return {
+            "total_bookings": b_stats["total_bookings"],
+            "total_lakhs": round(b_stats["total_lakhs"], 2),
+            "total_revenue_inr": round(b_stats["total_revenue"], 2),
+            "total_water_logs": w_stats["total_water_logs"],
+            "total_batches": p_stats["total_batches"],
+            "total_chats": c_stats["total_chats"],
+            "db_path": DB_PATH,
+            "db_size_kb": round(os.path.getsize(DB_PATH) / 1024, 2) if os.path.exists(DB_PATH) else 0
+        }
+
+# Initialize on import
+init_db()
