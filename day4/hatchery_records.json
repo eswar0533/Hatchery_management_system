@@ -1,0 +1,13 @@
+[
+  {
+    "booking_id": "HS-2026-001",
+    "farmer_name": "K. Venkata Rao",
+    "phone": "9848022334",
+    "district": "Konaseema",
+    "species": "Litopenaeus vannamei",
+    "pl_stage": "PL12",
+    "quantity_lakhs": 5.0,
+    "delivery_date": "2026-12-10",
+    "status": "CONFIRMED"
+  }
+]

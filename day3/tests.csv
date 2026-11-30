@@ -1,0 +1,7 @@
+id,query,expected_keyword,category
+1,"What is the recommended temperature and salinity for rearing L. vannamei post-larvae?","28","Water Quality"
+2,"What should be fed to shrimp larvae during the Zoea stage?","Chaetoceros","Larval Nutrition"
+3,"When should Artemia nauplii live feed be introduced in larval rearing?","Mysis","Larval Nutrition"
+4,"How do you calculate post-larvae production from 200000 liters at 100 nauplii per liter with 60% survival?","12","Production Math"
+5,"Name three major shrimp viral and microsporidian pathogens to screen before seed dispatch.","WSSV","Biosecurity"
+6,"Which statutory authority in India regulates coastal shrimp hatchery registration and quality?","Coastal Aquaculture Authority","Regulatory"
