@@ -1,3 +1,4 @@
+<<<<<<< HEAD
 # Shrimp Hatchery Management System 🦐
 ### Agentic AI Architecture for Commercial Shrimp & Prawn Hatcheries
 **Focus Enterprise:** Hanuman Sri Hatcharies | Coastal Andhra Pradesh, India
@@ -193,3 +194,6 @@ git branch -M main
 git remote add origin https://github.com/eswar0533/Hatchery_management_system.git
 git push -u origin main
 ```
+=======
+# Hatchery_management_system
+>>>>>>> acfa035ab5f2ab57e2bb275bd5897326c33abc9c
