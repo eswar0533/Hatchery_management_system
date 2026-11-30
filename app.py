@@ -17,6 +17,7 @@ import database
 from day2.task2 import SPECIES_CATALOG, WATER_STANDARDS
 from day5.task5 import HATCHERY_SOPS
 from day6.task6 import graph, check_water_parameters, calculate_batch_math, get_stage_feeding_regime, get_disease_biosecurity_sop
+from chatbot_engine import answer_hatchery_or_internet_query
 
 HOST = os.environ.get("HOST", "0.0.0.0")
 PORT = int(os.environ.get("PORT", 5000))
@@ -129,7 +130,7 @@ class HatcheryAppHandler(BaseHTTPRequestHandler):
             else:
                 self._send_json({"success": False, "error": f"Username '{username}' already exists."}, status=400)
 
-        # 2. Multi-Agent Chat
+        # 2. Multi-Agent Chat (With Live Internet & Bilingual Engine)
         elif path == "/api/chat":
             message = data.get("message", "").strip()
             username = data.get("username", "guest")
@@ -137,16 +138,11 @@ class HatcheryAppHandler(BaseHTTPRequestHandler):
                 self._send_json({"error": "Empty message"}, status=400)
                 return
 
-            dept = "Information Desk"
-            intent = "general"
-            reply = ""
-            for update in graph.stream({"message": message, "intent": "", "department": "", "reply": ""}):
-                for node_name, node_state in update.items():
-                    if node_name == "classify":
-                        dept = node_state.get("department", dept)
-                        intent = node_state.get("intent", intent)
-                    elif node_state.get("reply"):
-                        reply = node_state.get("reply")
+            # Execute enhanced Bilingual & Internet Knowledge Engine
+            result = answer_hatchery_or_internet_query(message, username=username)
+            dept = result.get("department", "Information Desk")
+            intent = result.get("intent", "general")
+            reply = result.get("reply", "")
 
             # Persist chat turn to SQLite
             database.log_chat_message(role="user", message=message, session_id=f"user_{username}", username=username)
@@ -157,6 +153,8 @@ class HatcheryAppHandler(BaseHTTPRequestHandler):
                 "intent": intent,
                 "department": dept,
                 "reply": reply,
+                "language": result.get("language", "en"),
+                "source": result.get("source", "Hatchery Knowledge Base"),
                 "timestamp": datetime.now().strftime("%H:%M:%S")
             })
 
@@ -433,7 +431,7 @@ HTML_TEMPLATE = """<!DOCTYPE html>
           </div>
 
           <form onsubmit="handleChatSubmit(event)" class="p-3.5 border-t border-slate-800 flex gap-2.5 bg-slate-900/60">
-            <input id="chat-input" type="text" placeholder="Ask about larval stages, feeding, water quality, disease protocols, or seed orders in English / Telugu..." class="flex-1 bg-slate-950 border border-slate-700 rounded-xl px-4 py-2.5 text-xs sm:text-sm focus:outline-none focus:border-cyan-500 text-white placeholder-slate-500">
+            <input id="chat-input" type="text" placeholder="Ask anything in English or Telugu (తెలుగు) - Real-time Internet Web Search Enabled..." class="flex-1 bg-slate-950 border border-slate-700 rounded-xl px-4 py-2.5 text-xs sm:text-sm focus:outline-none focus:border-cyan-500 text-white placeholder-slate-500">
             <button type="submit" class="bg-gradient-to-r from-cyan-600 to-blue-600 hover:from-cyan-500 hover:to-blue-500 text-white px-5 py-2.5 rounded-xl text-xs sm:text-sm font-semibold transition flex items-center gap-2 shadow-lg shadow-cyan-600/30">
               <span>Send</span> <i class="fa-solid fa-paper-plane text-xs"></i>
             </button>
@@ -1194,7 +1192,7 @@ HTML_TEMPLATE = """<!DOCTYPE html>
           body: JSON.stringify({ message: text, username: currentUser.username })
         });
         const data = await res.json();
-        appendChatMessage(data.department || 'Assistant', data.reply, 'assistant', data.intent);
+        appendChatMessage(data.department || 'Assistant', data.reply, 'assistant', data.intent, data.source);
         loadDBStats();
       } catch (err) {
         appendChatMessage('System', 'Error communicating with server: ' + err, 'error');
@@ -1206,18 +1204,19 @@ HTML_TEMPLATE = """<!DOCTYPE html>
       document.querySelector('#tab-chat form').dispatchEvent(new Event('submit'));
     }
 
-    function appendChatMessage(sender, text, role, intent) {
+    function appendChatMessage(sender, text, role, intent, source) {
       const box = document.getElementById('chat-messages');
       const div = document.createElement('div');
       div.className = 'flex gap-3 ' + (role === 'user' ? 'justify-end' : '');
-      const formatted = text.replace(/\\n/g, '<br>');
+      const formatted = text.replace(/\n/g, '<br>');
       const badge = intent ? `<span class="text-[10px] uppercase font-bold tracking-wider px-2 py-0.5 rounded bg-cyan-500/20 text-cyan-300 ml-2 font-mono">${intent}</span>` : '';
+      const srcBadge = source ? `<span class="text-[10px] font-mono px-2 py-0.5 rounded bg-blue-500/20 text-blue-300 ml-1.5"><i class="fa-solid fa-globe text-[9px]"></i> ${source}</span>` : '';
 
       div.innerHTML = role === 'user'
         ? `<div class="bg-gradient-to-r from-cyan-700 to-blue-700 text-white p-3.5 rounded-2xl rounded-tr-none max-w-xl text-xs sm:text-sm border border-cyan-500/30 shadow-md leading-relaxed">${formatted}</div>`
         : `<div class="w-8 h-8 rounded-xl bg-cyan-600 flex items-center justify-center shrink-0 text-sm shadow-md">🦐</div>
            <div class="bg-slate-800/80 p-4 rounded-2xl rounded-tl-none max-w-2xl text-xs sm:text-sm border border-slate-700/60 shadow-lg">
-             <p class="font-bold text-cyan-300 text-xs mb-1.5 flex items-center">${sender} ${badge}</p>
+             <p class="font-bold text-cyan-300 text-xs mb-1.5 flex items-center flex-wrap gap-1">${sender} ${badge} ${srcBadge}</p>
              <div class="text-slate-200 leading-relaxed">${formatted}</div>
            </div>`;
 
