@@ -9,5 +9,16 @@
     "quantity_lakhs": 5.0,
     "delivery_date": "2026-12-10",
     "status": "CONFIRMED"
+  },
+  {
+    "booking_id": "HS-2611301108",
+    "farmer_name": "Srinivas",
+    "phone": "9440123456",
+    "district": "Bapatla",
+    "species": "Litopenaeus vannamei",
+    "pl_stage": "PL12",
+    "quantity_lakhs": 4.0,
+    "delivery_date": "2026-12-15",
+    "status": "LOGGED_PENDING_PCR_CLEARANCE"
   }
 ]

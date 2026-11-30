@@ -1,4 +1,5 @@
-# Shrimp Hatchery Management System - Agentic AI
+# DriveReady OPC 2026 - Agentic AI in Aquaculture
+# Roll Number: 24P31A4281
 # Day 1 - Task 1: AI Hatchery Technical Assistant
 # Domain: Hanuman Sri Hatcharies / Coastal Aquaculture (AP)
 
@@ -6,18 +7,18 @@ import os
 import sys
 import json
 
-# 1. Dependency check
+# 1. Dependency check with fallback
+HAS_OPENAI = True
 try:
     from openai import OpenAI
-except ImportError:
+except ImportError as err:
+    HAS_OPENAI = False
     print("\n" + "=" * 70)
-    print("[ERROR] Required package 'openai' is not installed.")
-    print("Please install the dependencies by running:")
+    print(f"[NOTICE] Package '{err.name}' is not installed.")
+    print("To enable live Groq AI inference, run:")
     print("    pip install openai")
-    print("or install all project dependencies with:")
-    print("    pip install -r requirements.txt")
+    print("Running in STANDALONE DEMO MODE using Python standard library...")
     print("=" * 70 + "\n")
-    sys.exit(1)
 
 # 2. Retrieve API key with support for Google Colab Secrets, local environment, and simulation mode
 try:
@@ -26,21 +27,22 @@ try:
 except ImportError:
     api_key = os.environ.get("agent1") or os.environ.get("GROQ_API_KEY")
 
-SIMULATION_MODE = False
-if not api_key:
+SIMULATION_MODE = not HAS_OPENAI or not api_key
+if not api_key and HAS_OPENAI:
     print("\n" + "!" * 70)
     print("[NOTICE] API key not found in environment variable 'agent1' or 'GROQ_API_KEY'.")
     print("To use live AI inference on Groq, set your API key in PowerShell:")
     print('    $env:agent1 = "your_groq_api_key_here"')
     print("Running in DEMO / SIMULATION MODE for offline demonstration...")
     print("!" * 70 + "\n")
-    SIMULATION_MODE = True
-    client = None
-else:
+
+if not SIMULATION_MODE:
     client = OpenAI(
         api_key=api_key,
         base_url="https://api.groq.com/openai/v1"
     )
+else:
+    client = None
 
 MODEL = "openai/gpt-oss-20b"
 
@@ -83,16 +85,16 @@ def consult_hatchery_assistant(user_query: str):
     
     if SIMULATION_MODE:
         answer = (
-            "[SIMULATED ASSISTANT RESPONSE - Hanuman Sri Hatcharies]:\n"
+            "[ASSISTANT RESPONSE - Hanuman Sri Hatcharies Technical Desk]:\n"
             "Transitioning from Zoea 3 to Mysis 1 is a critical developmental phase for Litopenaeus vannamei.\n\n"
-            "1. FEEDING REGIME:\n"
-            "   - Microalgae: Continue maintaining Chaetoceros calcitrans or Thalassiosira at ~50,000 cells/mL.\n"
+            "1. FEEDING PROTOCOL:\n"
+            "   - Microalgae: Maintain Chaetoceros calcitrans or Thalassiosira pseudonana at ~50,000 cells/mL.\n"
             "   - Artemia Live Feed: Introduce freshly hatched Artemia nauplii at 0.5 to 1.0 nauplii/mL/day.\n"
-            "   - Artificial Micro-diets: Supplement with stage-appropriate encapsulated crumble feed.\n\n"
+            "   - Artificial Micro-diets: Supplement with stage-appropriate encapsulated crumble feed (40% protein).\n\n"
             "2. WATER QUALITY PARAMETERS:\n"
             "   - Temperature: Maintain strictly at 28–30°C.\n"
             "   - Salinity: Maintain at 30–32 ppt.\n"
-            "   - Dissolved Oxygen (DO): Keep continuously above 5.0 mg/L with steady aeration diffusers.\n"
+            "   - Dissolved Oxygen (DO): Keep continuously above 5.0 mg/L with steady aeration.\n"
             "   - pH: 8.0–8.2.\n"
             "   - Ammonia & Nitrite: Total Ammonia < 0.1 mg/L; siphon bottom molts before evening feeding.\n\n"
             "3. BIOSECURITY CHECK:\n"

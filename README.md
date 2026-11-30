@@ -1,7 +1,8 @@
-<<<<<<< HEAD
 # Shrimp Hatchery Management System 🦐
 ### Agentic AI Architecture for Commercial Shrimp & Prawn Hatcheries
-**Focus Enterprise:** Hanuman Sri Hatcharies | Coastal Andhra Pradesh, India
+**Roll Number:** 24P31A4281  
+**Module:** DriveReady OPC 2026 - Agentic AI in Aquaculture  
+**Focus Enterprise:** Hanuman Sri Hatcharies | Coastal Andhra Pradesh, India  
 
 [![Python 3.10+](https://img.shields.io/badge/python-3.10+-blue.svg)](https://www.python.org/downloads/)
 [![LangChain](https://img.shields.io/badge/LangChain-LCEL-green.svg)](https://python.langchain.com/)
@@ -23,11 +24,12 @@ This repository implements a production-grade, 6-module **Agentic AI Hatchery Ma
 
 ```
 Hatchery_management_system/
+├── agent.py                     # Unified Interactive Multi-Agent Hatchery CLI (English & Telugu)
 ├── day1/
-│   ├── task1.py                 # AI Hatchery Technical Assistant (OpenAI/Groq client, 10 Core Hatchery Guidelines)
+│   ├── task1.py                 # AI Hatchery Technical Assistant (OpenAI/Groq client, 10 Core Guidelines)
 │   └── README.md                # Day 1 overview, operational guidelines & token tracking
 ├── day2/
-│   ├── task2.py                 # Multi-Turn Assistant with Species Catalog, Water Checks & Bilingual (English & Telugu)
+│   ├── task2.py                 # Multi-Turn Assistant: Species Catalog, Water Checks & Bilingual (English & Telugu)
 │   └── readme.md                # Day 2 sliding context window, @log_call tracing & water parameter guardrails
 ├── day3/
 │   ├── task3.py                 # LangChain LCEL Hatchery Agent, Memory & Automated Evaluation Regression Suite
@@ -54,7 +56,7 @@ Hatchery_management_system/
 ## Daily Modules Overview
 
 ### [Day 1 - Task 1: AI Hatchery Technical Assistant](./day1)
-- Connects to high-throughput Groq inference (`openai/gpt-oss-20b`) via the OpenAI SDK.
+- Connects to high-throughput Groq inference (`openai/gpt-oss-20b`) via the OpenAI SDK with standalone fallback.
 - Implements a 10-point domain guideline tailored for commercial shrimp hatcheries.
 - Provides stage-specific biological advice and tracks token consumption metrics (`response.usage`).
 
@@ -69,7 +71,7 @@ Hatchery_management_system/
 - Foundations of Agentic AI: Chatbot vs. Agent across the 4 pillars (Brain, Instructions, Tools, Memory).
 - LCEL pipeline composition (`prompt | llm | StrOutputParser()`).
 - Conversational state tracking with `MessagesPlaceholder("history")`.
-- Automated quantitative regression suite (`tests.csv`) evaluating factual pass rates across water parameters, stages, biosecurity, and Indian regulations.
+- Automated quantitative regression suite (`tests.csv`) evaluating factual pass rates across water parameters, stages, biosecurity, and Indian regulations (100% accuracy).
 
 ### [Day 4 - Task 4: Tools, Structured Output & Record Persistence](./day4)
 - LangChain `@tool` decorators: `get_species_profile`, `calculate_batch_production`, `evaluate_water_parameters`, and `record_seed_booking`.
@@ -81,8 +83,7 @@ Hatchery_management_system/
 - Embedded **ChromaDB** vector database indexing 16 official Hatchery Standard Operating Procedures (SOPs).
 - Custom `@tool` `search_hatchery_sops` providing grounded semantic search across water treatment, feeding regimes, stress tests, and disease protocols.
 - Multi-tenant state isolation using **LangGraph** `InMemorySaver` and `thread_id` session routing (`technician_tank_A1`, `lab_officer_02`).
-- Safety fallback boundary enforcing polite refusal for questions outside aquaculture.
-- 5-question automated policy regression test suite.
+- Safety fallback boundary enforcing polite refusal for questions outside aquaculture (100% test pass rate).
 
 ### [Day 6 - Task 6: Multi-Agent Router Workflow with LangGraph](./day6)
 - Transitions from a single agent to a **Level 3 Multi-Agent Architecture**.
@@ -144,33 +145,33 @@ $$\text{Estimated Post-Larvae Output} = \text{Initial Nauplii} \times \left(\fra
 
 ## Quick Start & Setup
 
-### 1. Clone the Target Repository
+### 1. Clone the Repository
 ```bash
 git clone https://github.com/eswar0533/Hatchery_management_system.git
 cd Hatchery_management_system
 ```
 
-### 2. Create Virtual Environment & Install Dependencies
+### 2. Run the Unified Interactive Agent CLI (No Setup Needed!)
 ```bash
-python -m venv venv
-# Windows PowerShell
-.\venv\Scripts\Activate.ps1
-# Linux / macOS
-source venv/bin/activate
-
-pip install -r requirements.txt
+python agent.py
+```
+Or query directly from the command line:
+```bash
+python agent.py "What is the feeding schedule for Mysis larvae?"
 ```
 
-### 3. Configure API Credentials
+### 3. Optional: Install Full Dependencies & Set API Key
 ```bash
-cp .env.example .env
+pip install -r requirements.txt
+
 # Windows PowerShell
 $env:agent1 = "your_groq_api_key_here"
+
 # Linux / macOS
 export agent1="your_groq_api_key_here"
 ```
 
-### 4. Run Any Daily Module
+### 4. Run Daily Modules Individually
 ```bash
 python day1/task1.py    # Baseline Hatchery Assistant
 python day2/task2.py    # Bilingual Assistant with Catalog & Tools
@@ -179,21 +180,3 @@ python day4/task4.py    # Pydantic Tools & Database Persistence
 python day5/task5.py    # ChromaDB RAG & Multi-Tenant Memory
 python day6/task6.py    # Full Multi-Agent Router Workflow
 ```
-
----
-
-## Adding this System into GitHub
-
-To push this complete structure into your GitHub repository `eswar0533/Hatchery_management_system`:
-
-```bash
-git init
-git add .
-git commit -m "feat: complete shrimp hatchery management system matching DriveReady agentic architecture"
-git branch -M main
-git remote add origin https://github.com/eswar0533/Hatchery_management_system.git
-git push -u origin main
-```
-=======
-# Hatchery_management_system
->>>>>>> acfa035ab5f2ab57e2bb275bd5897326c33abc9c

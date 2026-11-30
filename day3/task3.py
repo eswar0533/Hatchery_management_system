@@ -1,4 +1,5 @@
-# Shrimp Hatchery Management System - Agentic AI
+# DriveReady OPC 2026 - Agentic AI in Aquaculture
+# Roll Number: 24P31A4281
 # Day 3 - Task 3: Your First Agent & LangChain in Aquaculture
 # Domain: Hanuman Sri Hatcharies / Coastal Aquaculture (AP)
 
@@ -7,44 +8,41 @@ import sys
 import csv
 import json
 
-# 1. Dependency check
+# 1. Dependency check with fallback
+HAS_LANGCHAIN = True
 try:
     from langchain_groq import ChatGroq
     from langchain_core.prompts import ChatPromptTemplate, MessagesPlaceholder
     from langchain_core.output_parsers import StrOutputParser
     from langchain_core.messages import HumanMessage, AIMessage
-except ImportError:
+except ImportError as err:
+    HAS_LANGCHAIN = False
     print("\n" + "=" * 70)
-    print("[ERROR] Required packages 'langchain' or 'langchain-groq' are not installed.")
-    print("Please install the dependencies by running:")
+    print(f"[NOTICE] Package '{err.name}' is not installed.")
+    print("To enable full LangChain features, run:")
     print("    pip install langchain langchain-core langchain-groq")
-    print("or install all project dependencies with:")
-    print("    pip install -r requirements.txt")
+    print("Running in STANDALONE DEMO MODE using Python standard library...")
     print("=" * 70 + "\n")
-    sys.exit(1)
 
-# 2. Retrieve API key with support for Google Colab Secrets, local environment, and simulation mode
+# 2. Retrieve API key
 try:
     from google.colab import userdata
     api_key = userdata.get("agent1") or userdata.get("GROQ_API_KEY")
 except ImportError:
     api_key = os.environ.get("agent1") or os.environ.get("GROQ_API_KEY")
 
-SIMULATION_MODE = False
-if not api_key:
+SIMULATION_MODE = not HAS_LANGCHAIN or not api_key
+
+if not api_key and HAS_LANGCHAIN:
     print("\n" + "!" * 70)
     print("[NOTICE] API key not found in environment variable 'agent1' or 'GROQ_API_KEY'.")
     print("To use live AI inference on Groq, set your API key in PowerShell:")
     print('    $env:agent1 = "your_groq_api_key_here"')
     print("Running in DEMO / SIMULATION MODE for offline regression evaluation...")
     print("!" * 70 + "\n")
-    SIMULATION_MODE = True
-else:
-    os.environ["GROQ_API_KEY"] = api_key
 
-# ==============================================================================
-# 1. DOMAIN SPECIFICATION & SYSTEM PROMPT
-# ==============================================================================
+if api_key:
+    os.environ["GROQ_API_KEY"] = api_key
 
 MODEL = "openai/gpt-oss-20b"
 
@@ -80,10 +78,6 @@ RULES:
 6. Provide structured, accurate, and professional answers.
 """
 
-# ==============================================================================
-# 2. LANGCHAIN LCEL CHAIN WITH MEMORY
-# ==============================================================================
-
 if not SIMULATION_MODE:
     llm = ChatGroq(
         model=MODEL,
@@ -116,10 +110,6 @@ def simulate_hatchery_response(query: str) -> str:
     elif "authority" in q or "statutory" in q or "regulates" in q:
         return "The Coastal Aquaculture Authority (CAA) under the Government of India regulates coastal shrimp hatcheries."
     return "Hanuman Sri Hatcharies technical guidance: Please check water quality and stage protocols."
-
-# ==============================================================================
-# 3. REGRESSION EVALUATION SUITE
-# ==============================================================================
 
 def run_regression_suite(csv_file_path: str = "day3/tests.csv"):
     if not os.path.exists(csv_file_path):
@@ -168,13 +158,9 @@ def run_regression_suite(csv_file_path: str = "day3/tests.csv"):
     print(f"EVALUATION SUMMARY: {passed_count}/{total_count} PASSED ({accuracy:.1f}% Accuracy)")
     print("=" * 75)
 
-# ==============================================================================
-# 4. CONVERSATIONAL DEMO WITH MEMORY
-# ==============================================================================
-
 def demonstrate_conversational_memory():
     print("\n" + "=" * 75)
-    print("DEMONSTRATING MULTI-TURN CONVERSATION WITH LANGCHAIN LCEL")
+    print("DEMONSTRATING MULTI-TURN CONVERSATION WITH MEMORY")
     print("=" * 75)
 
     conversation_history = []
@@ -194,9 +180,9 @@ def demonstrate_conversational_memory():
                 "history": conversation_history,
                 "question": turn
             })
+            conversation_history.append(HumanMessage(content=turn))
+            conversation_history.append(AIMessage(content=reply))
         print(f"[ASSISTANT]:\n{reply}")
-        conversation_history.append(HumanMessage(content=turn))
-        conversation_history.append(AIMessage(content=reply))
 
 if __name__ == "__main__":
     csv_path = os.path.join(os.path.dirname(__file__), "tests.csv")

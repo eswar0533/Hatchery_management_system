@@ -1,4 +1,5 @@
-# Shrimp Hatchery Management System - Agentic AI
+# DriveReady OPC 2026 - Agentic AI in Aquaculture
+# Roll Number: 24P31A4281
 # Day 4 - Task 4: Tools, Structured Output & Record Persistence
 # Domain: Hanuman Sri Hatcharies / Coastal Aquaculture (AP)
 
@@ -8,50 +9,49 @@ import json
 from datetime import datetime
 from typing import Literal, Optional
 
-# 1. Dependency check
+# 1. Dependency check with fallback
+HAS_PYDANTIC = True
+HAS_LANGCHAIN = True
 try:
     from pydantic import BaseModel, Field
+except ImportError:
+    HAS_PYDANTIC = False
+
+try:
     from langchain_groq import ChatGroq
     from langchain_core.tools import tool
 except ImportError:
-    print("\n" + "=" * 70)
-    print("[ERROR] Required packages 'pydantic' or 'langchain-groq' are not installed.")
-    print("Please install the dependencies by running:")
-    print("    pip install pydantic langchain langchain-core langchain-groq")
-    print("or install all project dependencies with:")
-    print("    pip install -r requirements.txt")
-    print("=" * 70 + "\n")
-    sys.exit(1)
+    HAS_LANGCHAIN = False
 
-# 2. Retrieve API key with support for Google Colab Secrets, local environment, and simulation mode
+if not HAS_PYDANTIC or not HAS_LANGCHAIN:
+    print("\n" + "=" * 70)
+    print("[NOTICE] External packages 'pydantic' or 'langchain-groq' not detected.")
+    print("To enable cloud tool calling & live structured extraction, run:")
+    print("    pip install pydantic langchain langchain-core langchain-groq")
+    print("Running in STANDALONE DEMO MODE using Python standard library...")
+    print("=" * 70 + "\n")
+
+# 2. Retrieve API key
 try:
     from google.colab import userdata
     api_key = userdata.get("agent1") or userdata.get("GROQ_API_KEY")
 except ImportError:
     api_key = os.environ.get("agent1") or os.environ.get("GROQ_API_KEY")
 
-SIMULATION_MODE = False
-if not api_key:
+SIMULATION_MODE = not HAS_PYDANTIC or not HAS_LANGCHAIN or not api_key
+
+if not api_key and HAS_PYDANTIC and HAS_LANGCHAIN:
     print("\n" + "!" * 70)
     print("[NOTICE] API key not found in environment variable 'agent1' or 'GROQ_API_KEY'.")
     print("To use live AI inference on Groq, set your API key in PowerShell:")
     print('    $env:agent1 = "your_groq_api_key_here"')
     print("Running in DEMO / SIMULATION MODE for offline demonstration...")
     print("!" * 70 + "\n")
-    SIMULATION_MODE = True
-else:
+
+if api_key:
     os.environ["GROQ_API_KEY"] = api_key
 
 MODEL = "openai/gpt-oss-20b"
-
-if not SIMULATION_MODE:
-    llm = ChatGroq(
-        model=MODEL,
-        temperature=0.2,
-        max_retries=3
-    )
-else:
-    llm = None
 
 # ==============================================================================
 # 1. PERSISTENCE SETUP
@@ -122,32 +122,38 @@ def persist_booking(record: dict):
     print(f"[PERSISTENCE] Saved to local database: {RECORDS_FILE}")
 
 # ==============================================================================
-# 2. PYDANTIC SCHEMAS FOR STRUCTURED EXTRACTION
+# 2. SCHEMAS FOR STRUCTURED EXTRACTION
 # ==============================================================================
 
-class SeedEnquiry(BaseModel):
-    farmer_name: str = Field(description="Full name of the aquaculture farmer")
-    phone: str = Field(description="10-digit mobile contact number")
-    district: Literal[
-        "East Godavari", "West Godavari", "Konaseema",
-        "Krishna", "Bapatla", "Nellore", "Prakasam", "Other"
-    ] = Field(description="District of the shrimp farm in Andhra Pradesh")
-    species: Literal["Litopenaeus vannamei", "Penaeus monodon"] = Field(
-        description="Cultured shrimp species requested"
-    )
-    pl_stage: Literal["PL10", "PL12", "PL15"] = Field(
-        description="Desired commercial post-larvae seed stage"
-    )
-    quantity_lakhs: float = Field(
-        description="Quantity of post-larvae in lakhs (e.g., 2.5 means 250,000 seeds)"
-    )
-    delivery_date: str = Field(description="Preferred delivery date in YYYY-MM-DD format")
+if HAS_PYDANTIC:
+    class SeedEnquiry(BaseModel):
+        farmer_name: str = Field(description="Full name of the aquaculture farmer")
+        phone: str = Field(description="10-digit mobile contact number")
+        district: Literal[
+            "East Godavari", "West Godavari", "Konaseema",
+            "Krishna", "Bapatla", "Nellore", "Prakasam", "Other"
+        ] = Field(description="District of the shrimp farm in Andhra Pradesh")
+        species: Literal["Litopenaeus vannamei", "Penaeus monodon"] = Field(
+            description="Cultured shrimp species requested"
+        )
+        pl_stage: Literal["PL10", "PL12", "PL15"] = Field(
+            description="Desired commercial post-larvae seed stage"
+        )
+        quantity_lakhs: float = Field(
+            description="Quantity of post-larvae in lakhs (e.g., 2.5 means 250,000 seeds)"
+        )
+        delivery_date: str = Field(description="Preferred delivery date in YYYY-MM-DD format")
+else:
+    class SeedEnquiry:
+        def __init__(self, **kwargs):
+            self.__dict__.update(kwargs)
+        def model_dump_json(self, indent=2):
+            return json.dumps(self.__dict__, indent=indent)
 
 # ==============================================================================
-# 3. DOMAIN TOOLS
+# 3. DOMAIN TOOLS / FUNCTIONS
 # ==============================================================================
 
-@tool
 def get_species_profile(species_name: str) -> str:
     """Retrieve official biological characteristics and seed norms for a shrimp species."""
     species = species_name.strip().lower()
@@ -167,7 +173,6 @@ def get_species_profile(species_name: str) -> str:
         )
     return "Species not recognized. We supply Litopenaeus vannamei and Penaeus monodon."
 
-@tool
 def calculate_batch_production(
     tank_count: int,
     tank_volume_liters: float,
@@ -188,7 +193,6 @@ def calculate_batch_production(
     }
     return json.dumps(result, indent=2)
 
-@tool
 def evaluate_water_parameters(
     temperature: float,
     salinity: float,
@@ -213,7 +217,6 @@ def evaluate_water_parameters(
         return "WATER QUALITY STATUS: OPTIMAL. All parameters within safe biological thresholds for shrimp larvae."
     return "WATER QUALITY STATUS: ALERT.\n" + "\n".join(f"- {a}" for a in alerts)
 
-@tool
 def record_seed_booking(
     farmer_name: str,
     phone: str,
@@ -252,22 +255,22 @@ def run_demo():
     print("=" * 75)
     
     # Test Water Quality Tool
-    water_eval = evaluate_water_parameters.invoke({
-        "temperature": 29.0,
-        "salinity": 32.0,
-        "ph": 8.1,
-        "dissolved_oxygen": 4.1,
-        "ammonia": 0.15
-    })
+    water_eval = evaluate_water_parameters(
+        temperature=29.0,
+        salinity=32.0,
+        ph=8.1,
+        dissolved_oxygen=4.1,
+        ammonia=0.15
+    )
     print("\n[Tool Result - Water Quality]:\n", water_eval)
 
     # Test Production Math Tool
-    calc_eval = calculate_batch_production.invoke({
-        "tank_count": 10,
-        "tank_volume_liters": 20000.0,
-        "stocking_density_per_liter": 100.0,
-        "survival_rate_percent": 60.0
-    })
+    calc_eval = calculate_batch_production(
+        tank_count=10,
+        tank_volume_liters=20000.0,
+        stocking_density_per_liter=100.0,
+        survival_rate_percent=60.0
+    )
     print("\n[Tool Result - Batch Calculation]:\n", calc_eval)
 
     print("\n" + "=" * 75)
@@ -280,7 +283,7 @@ def run_demo():
     )
     print(f"\n[Raw Unstructured Message]:\n{raw_farmer_msg}")
 
-    if SIMULATION_MODE:
+    if SIMULATION_MODE or not HAS_LANGCHAIN:
         parsed_enquiry = SeedEnquiry(
             farmer_name="Srinivas",
             phone="9440123456",
@@ -291,20 +294,21 @@ def run_demo():
             delivery_date="2026-12-15"
         )
     else:
+        llm = ChatGroq(model=MODEL, temperature=0.2, max_retries=3)
         structured_extractor = llm.with_structured_output(SeedEnquiry)
         parsed_enquiry = structured_extractor.invoke(raw_farmer_msg)
 
     print(f"\n[Extracted Pydantic Object]:\n{parsed_enquiry.model_dump_json(indent=2)}")
     
-    booking_result = record_seed_booking.invoke({
-        "farmer_name": parsed_enquiry.farmer_name,
-        "phone": parsed_enquiry.phone,
-        "district": parsed_enquiry.district,
-        "species": parsed_enquiry.species,
-        "pl_stage": parsed_enquiry.pl_stage,
-        "quantity_lakhs": parsed_enquiry.quantity_lakhs,
-        "delivery_date": parsed_enquiry.delivery_date
-    })
+    booking_result = record_seed_booking(
+        farmer_name=parsed_enquiry.farmer_name,
+        phone=parsed_enquiry.phone,
+        district=parsed_enquiry.district,
+        species=parsed_enquiry.species,
+        pl_stage=parsed_enquiry.pl_stage,
+        quantity_lakhs=parsed_enquiry.quantity_lakhs,
+        delivery_date=parsed_enquiry.delivery_date
+    )
     print("\n[Booking Tool Output]:\n", booking_result)
 
 if __name__ == "__main__":

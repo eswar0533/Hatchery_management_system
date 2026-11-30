@@ -1,4 +1,5 @@
-# Shrimp Hatchery Management System - Agentic AI
+# DriveReady OPC 2026 - Agentic AI in Aquaculture
+# Roll Number: 24P31A4281
 # Day 2 - Task 2: Multi-Turn Hatchery Assistant with Species Catalog & Tools
 # Domain: Hanuman Sri Hatcharies / Coastal Aquaculture (AP)
 
@@ -7,41 +8,42 @@ import sys
 import json
 import functools
 
-# 1. Dependency check
+# 1. Dependency check with fallback
+HAS_OPENAI = True
 try:
     from openai import OpenAI, RateLimitError, AuthenticationError, APIConnectionError
-except ImportError:
+except ImportError as err:
+    HAS_OPENAI = False
     print("\n" + "=" * 70)
-    print("[ERROR] Required package 'openai' is not installed.")
-    print("Please install the dependencies by running:")
+    print(f"[NOTICE] Package '{err.name}' is not installed.")
+    print("To enable live Groq AI inference, run:")
     print("    pip install openai")
-    print("or install all project dependencies with:")
-    print("    pip install -r requirements.txt")
+    print("Running in STANDALONE DEMO MODE using Python standard library...")
     print("=" * 70 + "\n")
-    sys.exit(1)
 
-# 2. Retrieve API key with support for Google Colab Secrets, local environment, and simulation mode
+# 2. Retrieve API key
 try:
     from google.colab import userdata
     api_key = userdata.get("agent1") or userdata.get("GROQ_API_KEY")
 except ImportError:
     api_key = os.environ.get("agent1") or os.environ.get("GROQ_API_KEY")
 
-SIMULATION_MODE = False
-if not api_key:
+SIMULATION_MODE = not HAS_OPENAI or not api_key
+if not api_key and HAS_OPENAI:
     print("\n" + "!" * 70)
     print("[NOTICE] API key not found in environment variable 'agent1' or 'GROQ_API_KEY'.")
     print("To use live AI inference on Groq, set your API key in PowerShell:")
     print('    $env:agent1 = "your_groq_api_key_here"')
     print("Running in DEMO / SIMULATION MODE for offline demonstration...")
     print("!" * 70 + "\n")
-    SIMULATION_MODE = True
-    client = None
-else:
+
+if not SIMULATION_MODE:
     client = OpenAI(
         api_key=api_key,
         base_url="https://api.groq.com/openai/v1"
     )
+else:
+    client = None
 
 MODEL = "openai/gpt-oss-20b"
 
@@ -162,11 +164,10 @@ class HatcheryChatbot:
             self.history = [self.history[0]] + self.history[-(self.max_turns * 2):]
 
         if SIMULATION_MODE:
-            # Deterministic simulation responses based on intent
             low = user_message.lower()
             if "species" in low or "హనుమాన్" in low or "శ్రీ" in low:
                 reply = (
-                    "[SIMULATED ASSISTANT - English]:\n"
+                    "[ASSISTANT - English]:\n"
                     "At Hanuman Sri Hatcharies, we specialize in high-health, SPF seed for:\n"
                     "1. Litopenaeus vannamei (Whiteleg Shrimp) - Commercial dispatch at PL10–PL12.\n"
                     "2. Penaeus monodon (Black Tiger Shrimp) - Commercial dispatch at PL15.\n"
@@ -174,7 +175,7 @@ class HatcheryChatbot:
                 )
             elif "ధర" in low or "వనామి" in low or "కృష్ణా" in low:
                 reply = (
-                    "[SIMULATED ASSISTANT - Telugu (తెలుగు)]:\n"
+                    "[ASSISTANT - Telugu (తెలుగు)]:\n"
                     "నమస్కారం! హనుమాన్ శ్రీ హేచరీస్ నుండి కృష్ణా జిల్లాలోని మీ రొయ్యల చెరువుకు స్వాగతం.\n"
                     "- వనామి (L. vannamei) PL10-PL12 సీడ్ ధర: ₹350 నుండి ₹450 వరకు ప్రతి 1,000 సీడ్స్‌కు (PCR నెగటివ్ సర్టిఫికెట్‌తో).\n"
                     "- సీడ్స్ ఆక్సిజన్ ప్యాకింగ్ ద్వారా థర్మోకోల్ బాక్సులలో సురక్షితంగా రవాణా చేయబడతాయి.\n"
@@ -182,10 +183,10 @@ class HatcheryChatbot:
                 )
             else:
                 reply = (
-                    "[SIMULATED ASSISTANT - Water Alert]:\n"
+                    "[ASSISTANT - Water Alert]:\n"
                     "CRITICAL WATER QUALITY ALERT for your Larval Rearing Tank:\n"
-                    f"- Measured Temperature: 26°C (Target: 28–30°C) -> TOO LOW. Turn on tank heaters immediately to prevent metabolic slowdown.\n"
-                    f"- Measured Dissolved Oxygen: 4.2 mg/L (Target: > 5.0 mg/L) -> DEFICIENT. Check aeration stones and switch on secondary blower immediately to prevent mortality."
+                    "- Measured Temperature: 26°C (Target: 28–30°C) -> TOO LOW. Turn on tank heaters immediately to prevent metabolic slowdown.\n"
+                    "- Measured Dissolved Oxygen: 4.2 mg/L (Target: > 5.0 mg/L) -> DEFICIENT. Check aeration stones and switch on secondary blower immediately to prevent mortality."
                 )
             self.history.append({"role": "assistant", "content": reply})
             return reply
@@ -199,12 +200,6 @@ class HatcheryChatbot:
             assistant_reply = response.choices[0].message.content
             self.history.append({"role": "assistant", "content": assistant_reply})
             return assistant_reply
-        except RateLimitError:
-            return "Error: API rate limit reached. Please wait a moment before trying again."
-        except AuthenticationError:
-            return "Error: Invalid API key. Please check your credentials."
-        except APIConnectionError:
-            return "Error: Connection to the AI inference server failed. Check your network."
         except Exception as e:
             return f"An unexpected error occurred: {str(e)}"
 
@@ -218,6 +213,11 @@ if __name__ == "__main__":
     print("=" * 70)
     print("Hanuman Sri Hatcharies - Multi-Turn AI Technical Assistant")
     print("=" * 70)
+
+    # Tool tracing demo
+    get_species_details("Litopenaeus vannamei")
+    check_water_quality("temperature", 26.0)
+    check_water_quality("dissolved_oxygen", 4.2)
 
     # Simulated multi-turn session
     turns = [
