@@ -1,15 +1,20 @@
 # DriveReady OPC 2026 - Agentic AI in Aquaculture
 # Roll Number: 24P31A4281
-# Relational Database Layer (SQLite)
+# Relational Database Layer with Role-Based Authentication (SQLite)
 # Domain: Hanuman Sri Hatcharies / Coastal Andhra Pradesh
 
 import sqlite3
 import os
 import json
+import hashlib
 from datetime import datetime
 from typing import List, Dict, Any, Optional
 
 DB_PATH = os.path.join(os.path.dirname(__file__), "hatchery.db")
+
+def hash_password(password: str) -> str:
+    """Computes SHA-256 hash for secure credential storage."""
+    return hashlib.sha256(password.encode("utf-8")).hexdigest()
 
 def get_connection() -> sqlite3.Connection:
     conn = sqlite3.connect(DB_PATH)
@@ -21,11 +26,26 @@ def init_db():
     with get_connection() as conn:
         cursor = conn.cursor()
 
-        # 1. Seed Bookings Table
+        # 1. Users Table (Role-Based Access: 'admin' vs 'user')
+        cursor.execute("""
+            CREATE TABLE IF NOT EXISTS users (
+                id INTEGER PRIMARY KEY AUTOINCREMENT,
+                username TEXT UNIQUE NOT NULL,
+                password_hash TEXT NOT NULL,
+                role TEXT NOT NULL DEFAULT 'user', -- 'admin' or 'user'
+                full_name TEXT NOT NULL,
+                phone TEXT,
+                district TEXT DEFAULT 'Konaseema',
+                created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP
+            )
+        """)
+
+        # 2. Seed Bookings Table
         cursor.execute("""
             CREATE TABLE IF NOT EXISTS seed_bookings (
                 id INTEGER PRIMARY KEY AUTOINCREMENT,
                 booking_id TEXT UNIQUE NOT NULL,
+                username TEXT DEFAULT 'farmer',
                 farmer_name TEXT NOT NULL,
                 phone TEXT NOT NULL,
                 district TEXT NOT NULL,
@@ -35,12 +55,12 @@ def init_db():
                 delivery_date TEXT NOT NULL,
                 pcr_status TEXT DEFAULT 'VERIFIED_NEGATIVE',
                 estimated_price_inr REAL,
-                status TEXT DEFAULT 'CONFIRMED',
+                status TEXT DEFAULT 'CONFIRMED', -- 'PENDING_PCR', 'CONFIRMED', 'PACKED', 'DISPATCHED', 'DELIVERED'
                 created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP
             )
         """)
 
-        # 2. Water Quality Logs Table
+        # 3. Water Quality Logs Table
         cursor.execute("""
             CREATE TABLE IF NOT EXISTS water_logs (
                 id INTEGER PRIMARY KEY AUTOINCREMENT,
@@ -56,7 +76,7 @@ def init_db():
             )
         """)
 
-        # 3. Batch Production Calculator History Table
+        # 4. Batch Production Calculator History Table
         cursor.execute("""
             CREATE TABLE IF NOT EXISTS batch_production (
                 id INTEGER PRIMARY KEY AUTOINCREMENT,
@@ -72,11 +92,12 @@ def init_db():
             )
         """)
 
-        # 4. Multi-Agent Conversation History Table
+        # 5. Multi-Agent Conversation History Table
         cursor.execute("""
             CREATE TABLE IF NOT EXISTS chat_history (
                 id INTEGER PRIMARY KEY AUTOINCREMENT,
                 session_id TEXT DEFAULT 'default_session',
+                username TEXT DEFAULT 'guest',
                 role TEXT NOT NULL,
                 department TEXT,
                 intent TEXT,
@@ -85,21 +106,35 @@ def init_db():
             )
         """)
 
-        # 5. Pre-seed initial bookings if empty
+        # 6. Pre-seed Default Users (Admin & Farmer)
+        cursor.execute("SELECT COUNT(*) AS cnt FROM users")
+        if cursor.fetchone()["cnt"] == 0:
+            default_users = [
+                ("admin", hash_password("admin123"), "admin", "Eswar (Super Admin)", "9848011223", "Konaseema"),
+                ("eswar", hash_password("admin123"), "admin", "Eswar (Hatchery Owner)", "9848011223", "East Godavari"),
+                ("farmer", hash_password("farmer123"), "user", "K. Venkata Rao", "9848022334", "Konaseema"),
+                ("srinivas", hash_password("farmer123"), "user", "M. Srinivas", "9440123456", "Bapatla")
+            ]
+            cursor.executemany("""
+                INSERT INTO users (username, password_hash, role, full_name, phone, district)
+                VALUES (?, ?, ?, ?, ?, ?)
+            """, default_users)
+
+        # 7. Pre-seed initial bookings if empty
         cursor.execute("SELECT COUNT(*) AS cnt FROM seed_bookings")
         if cursor.fetchone()["cnt"] == 0:
             initial_bookings = [
-                ("HS-2026-001", "K. Venkata Rao", "9848022334", "Konaseema", "Litopenaeus vannamei", "PL12", 5.0, "2026-12-10", "VERIFIED_NEGATIVE", 200000.0, "CONFIRMED"),
-                ("HS-2026-002", "M. Ramakrishna", "9440188765", "Krishna", "Litopenaeus vannamei", "PL10", 3.5, "2026-12-12", "VERIFIED_NEGATIVE", 131250.0, "CONFIRMED"),
-                ("HS-2026-003", "S. Narayana Murthy", "9849233441", "Bapatla", "Penaeus monodon", "PL15", 2.0, "2026-12-15", "VERIFIED_NEGATIVE", 150000.0, "CONFIRMED"),
-                ("HS-2026-004", "B. Subba Rao", "9490123456", "Nellore", "Litopenaeus vannamei", "PL12", 4.0, "2026-12-18", "VERIFIED_NEGATIVE", 160000.0, "CONFIRMED")
+                ("HS-2026-001", "farmer", "K. Venkata Rao", "9848022334", "Konaseema", "Litopenaeus vannamei", "PL12", 5.0, "2026-12-10", "VERIFIED_NEGATIVE", 200000.0, "CONFIRMED"),
+                ("HS-2026-002", "farmer", "M. Ramakrishna", "9440188765", "Krishna", "Litopenaeus vannamei", "PL10", 3.5, "2026-12-12", "VERIFIED_NEGATIVE", 131250.0, "CONFIRMED"),
+                ("HS-2026-003", "srinivas", "S. Narayana Murthy", "9849233441", "Bapatla", "Penaeus monodon", "PL15", 2.0, "2026-12-15", "VERIFIED_NEGATIVE", 150000.0, "PACKED"),
+                ("HS-2026-004", "farmer", "B. Subba Rao", "9490123456", "Nellore", "Litopenaeus vannamei", "PL12", 4.0, "2026-12-18", "VERIFIED_NEGATIVE", 160000.0, "DISPATCHED")
             ]
             cursor.executemany("""
-                INSERT INTO seed_bookings (booking_id, farmer_name, phone, district, species, pl_stage, quantity_lakhs, delivery_date, pcr_status, estimated_price_inr, status)
-                VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                INSERT INTO seed_bookings (booking_id, username, farmer_name, phone, district, species, pl_stage, quantity_lakhs, delivery_date, pcr_status, estimated_price_inr, status)
+                VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
             """, initial_bookings)
 
-        # 6. Pre-seed initial water log
+        # 8. Pre-seed initial water log
         cursor.execute("SELECT COUNT(*) AS cnt FROM water_logs")
         if cursor.fetchone()["cnt"] == 0:
             cursor.execute("""
@@ -110,21 +145,60 @@ def init_db():
         conn.commit()
 
 # ==============================================================================
+# AUTHENTICATION & USER MANAGEMENT
+# ==============================================================================
+
+def authenticate_user(username: str, password: str) -> Optional[Dict[str, Any]]:
+    """Validates user credentials against hashed password and returns user info."""
+    pwd_hash = hash_password(password)
+    with get_connection() as conn:
+        cursor = conn.cursor()
+        cursor.execute("""
+            SELECT id, username, role, full_name, phone, district, created_at
+            FROM users
+            WHERE LOWER(username) = LOWER(?) AND password_hash = ?
+        """, (username.strip(), pwd_hash))
+        row = cursor.fetchone()
+        return dict(row) if row else None
+
+def register_user(username: str, password: str, full_name: str, phone: str = "", district: str = "Konaseema", role: str = "user") -> Optional[Dict[str, Any]]:
+    """Registers a new user account with SHA-256 hashed password."""
+    pwd_hash = hash_password(password)
+    try:
+        with get_connection() as conn:
+            cursor = conn.cursor()
+            cursor.execute("""
+                INSERT INTO users (username, password_hash, role, full_name, phone, district)
+                VALUES (?, ?, ?, ?, ?, ?)
+            """, (username.strip().lower(), pwd_hash, role, full_name.strip(), phone.strip(), district))
+            conn.commit()
+            last_id = cursor.lastrowid
+            cursor.execute("SELECT id, username, role, full_name, phone, district, created_at FROM users WHERE id = ?", (last_id,))
+            return dict(cursor.fetchone())
+    except sqlite3.IntegrityError:
+        return None
+
+def get_all_users() -> List[Dict[str, Any]]:
+    with get_connection() as conn:
+        cursor = conn.cursor()
+        cursor.execute("SELECT id, username, role, full_name, phone, district, created_at FROM users ORDER BY id ASC")
+        return [dict(row) for row in cursor.fetchall()]
+
+# ==============================================================================
 # CRUD OPERATIONS & HELPERS
 # ==============================================================================
 
-def add_booking(farmer_name: str, phone: str, district: str, species: str, pl_stage: str, quantity_lakhs: float, delivery_date: str) -> Dict[str, Any]:
+def add_booking(farmer_name: str, phone: str, district: str, species: str, pl_stage: str, quantity_lakhs: float, delivery_date: str, username: str = "farmer") -> Dict[str, Any]:
     booking_id = f"HS-{datetime.now().strftime('%y%m%d%H%M%S')}"
-    # Calculate indicative price
     unit_price = 400.0 if "vanna" in species.lower() else 750.0
     total_price = quantity_lakhs * 100000 * (unit_price / 1000.0)
 
     with get_connection() as conn:
         cursor = conn.cursor()
         cursor.execute("""
-            INSERT INTO seed_bookings (booking_id, farmer_name, phone, district, species, pl_stage, quantity_lakhs, delivery_date, pcr_status, estimated_price_inr, status)
+            INSERT INTO seed_bookings (booking_id, username, farmer_name, phone, district, species, pl_stage, quantity_lakhs, delivery_date, pcr_status, estimated_price_inr, status)
             VALUES (?, ?, ?, ?, ?, ?, ?, ?, 'VERIFIED_NEGATIVE', ?, 'CONFIRMED')
-        """, (booking_id, farmer_name, phone, district, species, pl_stage, quantity_lakhs, delivery_date, total_price))
+        """, (booking_id, username, farmer_name, phone, district, species, pl_stage, quantity_lakhs, delivery_date, total_price))
         conn.commit()
         last_id = cursor.lastrowid
         cursor.execute("SELECT * FROM seed_bookings WHERE id = ?", (last_id,))
@@ -136,10 +210,38 @@ def get_all_bookings() -> List[Dict[str, Any]]:
         cursor.execute("SELECT * FROM seed_bookings ORDER BY id DESC")
         return [dict(row) for row in cursor.fetchall()]
 
-def delete_booking(booking_id: int) -> bool:
+def get_user_bookings(username: str) -> List[Dict[str, Any]]:
     with get_connection() as conn:
         cursor = conn.cursor()
-        cursor.execute("DELETE FROM seed_bookings WHERE id = ? OR booking_id = ?", (booking_id, str(booking_id)))
+        cursor.execute("""
+            SELECT * FROM seed_bookings
+            WHERE LOWER(username) = LOWER(?) OR LOWER(farmer_name) LIKE LOWER(?)
+            ORDER BY id DESC
+        """, (username, f"%{username}%"))
+        return [dict(row) for row in cursor.fetchall()]
+
+def update_booking_status(booking_id: str, status: str, pcr_status: Optional[str] = None) -> bool:
+    with get_connection() as conn:
+        cursor = conn.cursor()
+        if pcr_status:
+            cursor.execute("""
+                UPDATE seed_bookings
+                SET status = ?, pcr_status = ?
+                WHERE booking_id = ? OR id = ?
+            """, (status, pcr_status, str(booking_id), str(booking_id)))
+        else:
+            cursor.execute("""
+                UPDATE seed_bookings
+                SET status = ?
+                WHERE booking_id = ? OR id = ?
+            """, (status, str(booking_id), str(booking_id)))
+        conn.commit()
+        return cursor.rowcount > 0
+
+def delete_booking(booking_id: Any) -> bool:
+    with get_connection() as conn:
+        cursor = conn.cursor()
+        cursor.execute("DELETE FROM seed_bookings WHERE id = ? OR booking_id = ?", (str(booking_id), str(booking_id)))
         conn.commit()
         return cursor.rowcount > 0
 
@@ -184,13 +286,13 @@ def get_recent_batch_calculations(limit: int = 10) -> List[Dict[str, Any]]:
         cursor.execute("SELECT * FROM batch_production ORDER BY id DESC LIMIT ?", (limit,))
         return [dict(row) for row in cursor.fetchall()]
 
-def log_chat_message(role: str, message: str, department: str = "", intent: str = "", session_id: str = "default_session"):
+def log_chat_message(role: str, message: str, department: str = "", intent: str = "", session_id: str = "default_session", username: str = "guest"):
     with get_connection() as conn:
         cursor = conn.cursor()
         cursor.execute("""
-            INSERT INTO chat_history (session_id, role, department, intent, message)
-            VALUES (?, ?, ?, ?, ?)
-        """, (session_id, role, department, intent, message))
+            INSERT INTO chat_history (session_id, username, role, department, intent, message)
+            VALUES (?, ?, ?, ?, ?, ?)
+        """, (session_id, username, role, department, intent, message))
         conn.commit()
 
 def get_chat_history(session_id: str = "default_session", limit: int = 50) -> List[Dict[str, Any]]:
@@ -221,6 +323,9 @@ def get_database_stats() -> Dict[str, Any]:
         cursor.execute("SELECT COUNT(*) AS total_bookings, COALESCE(SUM(quantity_lakhs), 0) AS total_lakhs, COALESCE(SUM(estimated_price_inr), 0) AS total_revenue FROM seed_bookings")
         b_stats = dict(cursor.fetchone())
 
+        cursor.execute("SELECT COUNT(*) AS total_users FROM users")
+        u_stats = dict(cursor.fetchone())
+
         cursor.execute("SELECT COUNT(*) AS total_water_logs FROM water_logs")
         w_stats = dict(cursor.fetchone())
 
@@ -234,6 +339,7 @@ def get_database_stats() -> Dict[str, Any]:
             "total_bookings": b_stats["total_bookings"],
             "total_lakhs": round(b_stats["total_lakhs"], 2),
             "total_revenue_inr": round(b_stats["total_revenue"], 2),
+            "total_users": u_stats["total_users"],
             "total_water_logs": w_stats["total_water_logs"],
             "total_batches": p_stats["total_batches"],
             "total_chats": c_stats["total_chats"],
