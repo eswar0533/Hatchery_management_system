@@ -3,37 +3,58 @@
 # Domain: Hanuman Sri Hatcharies / Coastal Aquaculture (AP)
 
 import os
+import sys
 import json
 from datetime import datetime
 from typing import Literal, Optional
-from pydantic import BaseModel, Field
 
-# Retrieve API key with support for both Google Colab Secrets and local environment
+# 1. Dependency check
+try:
+    from pydantic import BaseModel, Field
+    from langchain_groq import ChatGroq
+    from langchain_core.tools import tool
+except ImportError:
+    print("\n" + "=" * 70)
+    print("[ERROR] Required packages 'pydantic' or 'langchain-groq' are not installed.")
+    print("Please install the dependencies by running:")
+    print("    pip install pydantic langchain langchain-core langchain-groq")
+    print("or install all project dependencies with:")
+    print("    pip install -r requirements.txt")
+    print("=" * 70 + "\n")
+    sys.exit(1)
+
+# 2. Retrieve API key with support for Google Colab Secrets, local environment, and simulation mode
 try:
     from google.colab import userdata
     api_key = userdata.get("agent1") or userdata.get("GROQ_API_KEY")
 except ImportError:
     api_key = os.environ.get("agent1") or os.environ.get("GROQ_API_KEY")
 
+SIMULATION_MODE = False
 if not api_key:
-    raise ValueError("Groq API key not found. Please set 'agent1' or 'GROQ_API_KEY'.")
-
-os.environ["GROQ_API_KEY"] = api_key
-
-from langchain_groq import ChatGroq
-from langchain_core.tools import tool
-from langchain.agents import create_agent
+    print("\n" + "!" * 70)
+    print("[NOTICE] API key not found in environment variable 'agent1' or 'GROQ_API_KEY'.")
+    print("To use live AI inference on Groq, set your API key in PowerShell:")
+    print('    $env:agent1 = "your_groq_api_key_here"')
+    print("Running in DEMO / SIMULATION MODE for offline demonstration...")
+    print("!" * 70 + "\n")
+    SIMULATION_MODE = True
+else:
+    os.environ["GROQ_API_KEY"] = api_key
 
 MODEL = "openai/gpt-oss-20b"
 
-llm = ChatGroq(
-    model=MODEL,
-    temperature=0.2,
-    max_retries=3
-)
+if not SIMULATION_MODE:
+    llm = ChatGroq(
+        model=MODEL,
+        temperature=0.2,
+        max_retries=3
+    )
+else:
+    llm = None
 
 # ==============================================================================
-# 1. OPTIONAL GOOGLE SHEETS / LOCAL JSON PERSISTENCE
+# 1. PERSISTENCE SETUP
 # ==============================================================================
 
 RECORDS_FILE = os.path.join(os.path.dirname(__file__), "hatchery_records.json")
@@ -71,7 +92,6 @@ except Exception:
 
 def persist_booking(record: dict):
     """Appends record to Google Sheets if connected, and persists to local JSON file."""
-    # 1. Google Sheets persistence
     if ws is not None:
         try:
             ws.append_row([
@@ -88,7 +108,6 @@ def persist_booking(record: dict):
         except Exception as e:
             print(f"[WARNING] Failed to write to Google Sheets: {e}")
 
-    # 2. Local JSON persistence
     existing_records = []
     if os.path.exists(RECORDS_FILE):
         try:
@@ -107,7 +126,6 @@ def persist_booking(record: dict):
 # ==============================================================================
 
 class SeedEnquiry(BaseModel):
-    """Strict schema for farmer seed bookings."""
     farmer_name: str = Field(description="Full name of the aquaculture farmer")
     phone: str = Field(description="10-digit mobile contact number")
     district: Literal[
@@ -124,15 +142,6 @@ class SeedEnquiry(BaseModel):
         description="Quantity of post-larvae in lakhs (e.g., 2.5 means 250,000 seeds)"
     )
     delivery_date: str = Field(description="Preferred delivery date in YYYY-MM-DD format")
-
-class WaterQualityReport(BaseModel):
-    """Structured evaluation of water parameters."""
-    temperature_status: str
-    salinity_status: str
-    do_status: str
-    ammonia_status: str
-    overall_safety: Literal["SAFE", "WARNING", "CRITICAL_ACTION_REQUIRED"]
-    corrective_actions: list[str]
 
 # ==============================================================================
 # 3. DOMAIN TOOLS
@@ -165,12 +174,7 @@ def calculate_batch_production(
     stocking_density_per_liter: float,
     survival_rate_percent: float
 ) -> str:
-    """
-    Calculate total water volume, initial nauplii stocked, and estimated post-larvae output.
-    Formula: Total Volume = tank_count * tank_volume_liters
-             Nauplii = Total Volume * stocking_density_per_liter
-             PL Output = Nauplii * (survival_rate_percent / 100)
-    """
+    """Calculate water volume, initial nauplii stocked, and estimated post-larvae production."""
     total_volume = tank_count * tank_volume_liters
     initial_nauplii = total_volume * stocking_density_per_liter
     pl_output = initial_nauplii * (survival_rate_percent / 100.0)
@@ -192,10 +196,7 @@ def evaluate_water_parameters(
     dissolved_oxygen: float,
     ammonia: float
 ) -> str:
-    """
-    Evaluate larval rearing water quality against biological limits.
-    Returns diagnostic status and immediate corrective actions if any parameter deviates.
-    """
+    """Evaluate larval rearing water quality against biological limits."""
     alerts = []
     if temperature < 28.0 or temperature > 30.0:
         alerts.append(f"Temperature {temperature}°C out of range (Target: 28-30°C). Adjust water heaters/chillers.")
@@ -241,45 +242,8 @@ def record_seed_booking(
         f"Batch assigned for mandatory PCR pre-dispatch screening."
     )
 
-TOOLS = [
-    get_species_profile,
-    calculate_batch_production,
-    evaluate_water_parameters,
-    record_seed_booking
-]
-
 # ==============================================================================
-# 4. SYSTEM PROMPT WITH 14 OPERATIONAL RULES
-# ==============================================================================
-
-SYSTEM_PROMPT = """
-You are an expert AI Hatchery Operations Specialist for Hanuman Sri Hatcharies.
-You are equipped with specialized tools:
-- get_species_profile: look up shrimp specifications.
-- calculate_batch_production: compute water volume, stocking density, and PL yield.
-- evaluate_water_parameters: assess tank temperature, salinity, pH, DO, and ammonia.
-- record_seed_booking: log customer seed bookings.
-
-Follow these 14 strict rules:
-1. Greet customers and technicians courteously.
-2. When asked about species or seed prices, invoke get_species_profile.
-3. When asked to calculate PL production from tank parameters, ALWAYS invoke calculate_batch_production.
-4. When water measurements are reported, ALWAYS invoke evaluate_water_parameters to verify larval safety.
-5. If Dissolved Oxygen is below 5.0 mg/L or Ammonia is above 0.1 mg/L, immediately alert the technician.
-6. When a customer wishes to book seeds, you MUST collect:
-   farmer_name, phone, district in Andhra Pradesh, species, pl_stage, quantity_lakhs, and delivery_date.
-7. Confirm all booking details with the customer before calling record_seed_booking.
-8. If the customer does not specify a stage, recommend PL10 or PL12 for Vannamei, and PL15 for Monodon.
-9. Remind all customers that seeds are delivered only after passing 100% negative PCR screening (WSSV, EHP).
-10. Advise farmers on temperature and salinity acclimatization (1-2 hours) upon farm arrival.
-11. Never invent seed quantities, lab results, or prices.
-12. For custom calculations, use the exact mathematical formulas provided by your tools.
-13. If any detail is ambiguous, ask the user politely for clarification.
-14. Keep your output concise, professional, and well-structured.
-"""
-
-# ==============================================================================
-# 5. DEMO & STRUCTURED OUTPUT EXTRACTION
+# 4. DEMO & STRUCTURED OUTPUT EXTRACTION
 # ==============================================================================
 
 def run_demo():
@@ -287,17 +251,17 @@ def run_demo():
     print("DEMO 1: TOOL EXECUTION - WATER QUALITY EVALUATION & PRODUCTION MATH")
     print("=" * 75)
     
-    # 1. Test Water Quality Tool
+    # Test Water Quality Tool
     water_eval = evaluate_water_parameters.invoke({
         "temperature": 29.0,
         "salinity": 32.0,
         "ph": 8.1,
-        "dissolved_oxygen": 4.1,  # Low DO alert
-        "ammonia": 0.15           # High ammonia alert
+        "dissolved_oxygen": 4.1,
+        "ammonia": 0.15
     })
     print("\n[Tool Result - Water Quality]:\n", water_eval)
 
-    # 2. Test Production Math Tool
+    # Test Production Math Tool
     calc_eval = calculate_batch_production.invoke({
         "tank_count": 10,
         "tank_volume_liters": 20000.0,
@@ -310,30 +274,38 @@ def run_demo():
     print("DEMO 2: STRUCTURED OUTPUT EXTRACTION WITH PYDANTIC")
     print("=" * 75)
 
-    structured_extractor = llm.with_structured_output(SeedEnquiry)
     raw_farmer_msg = (
         "Namaste! This is Srinivas from Bapatla district. My mobile number is 9440123456. "
         "I need 4 lakhs of Vannamei seeds, preferably PL12 stage, for stocking on 2026-12-15."
     )
     print(f"\n[Raw Unstructured Message]:\n{raw_farmer_msg}")
 
-    try:
-        parsed_enquiry: SeedEnquiry = structured_extractor.invoke(raw_farmer_msg)
-        print(f"\n[Extracted Pydantic Object]:\n{parsed_enquiry.model_dump_json(indent=2)}")
-        
-        # Test persistence
-        booking_result = record_seed_booking.invoke({
-            "farmer_name": parsed_enquiry.farmer_name,
-            "phone": parsed_enquiry.phone,
-            "district": parsed_enquiry.district,
-            "species": parsed_enquiry.species,
-            "pl_stage": parsed_enquiry.pl_stage,
-            "quantity_lakhs": parsed_enquiry.quantity_lakhs,
-            "delivery_date": parsed_enquiry.delivery_date
-        })
-        print("\n[Booking Tool Output]:\n", booking_result)
-    except Exception as e:
-        print(f"[ERROR in extraction]: {e}")
+    if SIMULATION_MODE:
+        parsed_enquiry = SeedEnquiry(
+            farmer_name="Srinivas",
+            phone="9440123456",
+            district="Bapatla",
+            species="Litopenaeus vannamei",
+            pl_stage="PL12",
+            quantity_lakhs=4.0,
+            delivery_date="2026-12-15"
+        )
+    else:
+        structured_extractor = llm.with_structured_output(SeedEnquiry)
+        parsed_enquiry = structured_extractor.invoke(raw_farmer_msg)
+
+    print(f"\n[Extracted Pydantic Object]:\n{parsed_enquiry.model_dump_json(indent=2)}")
+    
+    booking_result = record_seed_booking.invoke({
+        "farmer_name": parsed_enquiry.farmer_name,
+        "phone": parsed_enquiry.phone,
+        "district": parsed_enquiry.district,
+        "species": parsed_enquiry.species,
+        "pl_stage": parsed_enquiry.pl_stage,
+        "quantity_lakhs": parsed_enquiry.quantity_lakhs,
+        "delivery_date": parsed_enquiry.delivery_date
+    })
+    print("\n[Booking Tool Output]:\n", booking_result)
 
 if __name__ == "__main__":
     run_demo()

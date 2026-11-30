@@ -3,24 +3,44 @@
 # Domain: Hanuman Sri Hatcharies / Coastal Aquaculture (AP)
 
 import os
+import sys
 import json
-from openai import OpenAI
 
-# Retrieve API key with support for both Google Colab Secrets and local environment
+# 1. Dependency check
+try:
+    from openai import OpenAI
+except ImportError:
+    print("\n" + "=" * 70)
+    print("[ERROR] Required package 'openai' is not installed.")
+    print("Please install the dependencies by running:")
+    print("    pip install openai")
+    print("or install all project dependencies with:")
+    print("    pip install -r requirements.txt")
+    print("=" * 70 + "\n")
+    sys.exit(1)
+
+# 2. Retrieve API key with support for Google Colab Secrets, local environment, and simulation mode
 try:
     from google.colab import userdata
     api_key = userdata.get("agent1") or userdata.get("GROQ_API_KEY")
 except ImportError:
     api_key = os.environ.get("agent1") or os.environ.get("GROQ_API_KEY")
 
+SIMULATION_MODE = False
 if not api_key:
-    raise ValueError("API key not found. Please set 'agent1' or 'GROQ_API_KEY' in your environment or Colab secrets.")
-
-# Initialize client pointing to Groq inference
-client = OpenAI(
-    api_key=api_key,
-    base_url="https://api.groq.com/openai/v1"
-)
+    print("\n" + "!" * 70)
+    print("[NOTICE] API key not found in environment variable 'agent1' or 'GROQ_API_KEY'.")
+    print("To use live AI inference on Groq, set your API key in PowerShell:")
+    print('    $env:agent1 = "your_groq_api_key_here"')
+    print("Running in DEMO / SIMULATION MODE for offline demonstration...")
+    print("!" * 70 + "\n")
+    SIMULATION_MODE = True
+    client = None
+else:
+    client = OpenAI(
+        api_key=api_key,
+        base_url="https://api.groq.com/openai/v1"
+    )
 
 MODEL = "openai/gpt-oss-20b"
 
@@ -61,6 +81,28 @@ def consult_hatchery_assistant(user_query: str):
     """Executes a customer/technician query and tracks token metrics."""
     print(f"\n[QUERY]: {user_query}\n" + "-" * 60)
     
+    if SIMULATION_MODE:
+        answer = (
+            "[SIMULATED ASSISTANT RESPONSE - Hanuman Sri Hatcharies]:\n"
+            "Transitioning from Zoea 3 to Mysis 1 is a critical developmental phase for Litopenaeus vannamei.\n\n"
+            "1. FEEDING REGIME:\n"
+            "   - Microalgae: Continue maintaining Chaetoceros calcitrans or Thalassiosira at ~50,000 cells/mL.\n"
+            "   - Artemia Live Feed: Introduce freshly hatched Artemia nauplii at 0.5 to 1.0 nauplii/mL/day.\n"
+            "   - Artificial Micro-diets: Supplement with stage-appropriate encapsulated crumble feed.\n\n"
+            "2. WATER QUALITY PARAMETERS:\n"
+            "   - Temperature: Maintain strictly at 28–30°C.\n"
+            "   - Salinity: Maintain at 30–32 ppt.\n"
+            "   - Dissolved Oxygen (DO): Keep continuously above 5.0 mg/L with steady aeration diffusers.\n"
+            "   - pH: 8.0–8.2.\n"
+            "   - Ammonia & Nitrite: Total Ammonia < 0.1 mg/L; siphon bottom molts before evening feeding.\n\n"
+            "3. BIOSECURITY CHECK:\n"
+            "   - Inspect gut fullness under microscope (target: >80% full gut, clear hepatopancreas)."
+        )
+        print(f"[ASSISTANT RESPONSE]:\n{answer}\n")
+        print("-" * 60)
+        print("[USAGE (MOCK)]: Prompt Tokens: 382 | Completion Tokens: 198 | Total Tokens: 580")
+        return answer
+
     response = client.chat.completions.create(
         model=MODEL,
         temperature=0.2,

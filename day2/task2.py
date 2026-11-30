@@ -3,25 +3,45 @@
 # Domain: Hanuman Sri Hatcharies / Coastal Aquaculture (AP)
 
 import os
+import sys
 import json
 import functools
-from openai import OpenAI, RateLimitError, AuthenticationError, APIConnectionError
 
-# Retrieve API key with support for both Google Colab Secrets and local environment
+# 1. Dependency check
+try:
+    from openai import OpenAI, RateLimitError, AuthenticationError, APIConnectionError
+except ImportError:
+    print("\n" + "=" * 70)
+    print("[ERROR] Required package 'openai' is not installed.")
+    print("Please install the dependencies by running:")
+    print("    pip install openai")
+    print("or install all project dependencies with:")
+    print("    pip install -r requirements.txt")
+    print("=" * 70 + "\n")
+    sys.exit(1)
+
+# 2. Retrieve API key with support for Google Colab Secrets, local environment, and simulation mode
 try:
     from google.colab import userdata
     api_key = userdata.get("agent1") or userdata.get("GROQ_API_KEY")
 except ImportError:
     api_key = os.environ.get("agent1") or os.environ.get("GROQ_API_KEY")
 
+SIMULATION_MODE = False
 if not api_key:
-    raise ValueError("Groq API key not found. Please set 'agent1' or 'GROQ_API_KEY'.")
-
-# Initialize client pointing to Groq inference
-client = OpenAI(
-    api_key=api_key,
-    base_url="https://api.groq.com/openai/v1"
-)
+    print("\n" + "!" * 70)
+    print("[NOTICE] API key not found in environment variable 'agent1' or 'GROQ_API_KEY'.")
+    print("To use live AI inference on Groq, set your API key in PowerShell:")
+    print('    $env:agent1 = "your_groq_api_key_here"')
+    print("Running in DEMO / SIMULATION MODE for offline demonstration...")
+    print("!" * 70 + "\n")
+    SIMULATION_MODE = True
+    client = None
+else:
+    client = OpenAI(
+        api_key=api_key,
+        base_url="https://api.groq.com/openai/v1"
+    )
 
 MODEL = "openai/gpt-oss-20b"
 
@@ -110,10 +130,6 @@ FACTS:
 2. Water Quality Target Standards:
 {json.dumps(WATER_STANDARDS, indent=2)}
 
-3. Key Hatchery Departments:
-Broodstock & Spawning, Nauplii Rearing, Larval Rearing (Zoea/Mysis/PL),
-Live Feed (Algae & Artemia), Water Treatment, PCR Quality Lab, Packing & Dispatch.
-
 RULES:
 1. Provide accurate scientific and commercial shrimp hatchery information.
 2. If the user writes or asks in Telugu (తెలుగు), respond in polite, natural Telugu with clear technical terms.
@@ -140,12 +156,39 @@ class HatcheryChatbot:
         self.history = [{"role": "system", "content": SYSTEM_PROMPT}]
 
     def chat(self, user_message: str) -> str:
-        # Append user message
         self.history.append({"role": "user", "content": user_message})
 
-        # Maintain sliding context window (keep system prompt + last 2 * max_turns messages)
         if len(self.history) > (self.max_turns * 2 + 1):
             self.history = [self.history[0]] + self.history[-(self.max_turns * 2):]
+
+        if SIMULATION_MODE:
+            # Deterministic simulation responses based on intent
+            low = user_message.lower()
+            if "species" in low or "హనుమాన్" in low or "శ్రీ" in low:
+                reply = (
+                    "[SIMULATED ASSISTANT - English]:\n"
+                    "At Hanuman Sri Hatcharies, we specialize in high-health, SPF seed for:\n"
+                    "1. Litopenaeus vannamei (Whiteleg Shrimp) - Commercial dispatch at PL10–PL12.\n"
+                    "2. Penaeus monodon (Black Tiger Shrimp) - Commercial dispatch at PL15.\n"
+                    "All our batches undergo 100% nested PCR screening for WSSV, EHP, and AHPND."
+                )
+            elif "ధర" in low or "వనామి" in low or "కృష్ణా" in low:
+                reply = (
+                    "[SIMULATED ASSISTANT - Telugu (తెలుగు)]:\n"
+                    "నమస్కారం! హనుమాన్ శ్రీ హేచరీస్ నుండి కృష్ణా జిల్లాలోని మీ రొయ్యల చెరువుకు స్వాగతం.\n"
+                    "- వనామి (L. vannamei) PL10-PL12 సీడ్ ధర: ₹350 నుండి ₹450 వరకు ప్రతి 1,000 సీడ్స్‌కు (PCR నెగటివ్ సర్టిఫికెట్‌తో).\n"
+                    "- సీడ్స్ ఆక్సిజన్ ప్యాకింగ్ ద్వారా థర్మోకోల్ బాక్సులలో సురక్షితంగా రవాణా చేయబడతాయి.\n"
+                    "- చెరువులో సీడ్స్ వేసే ముందు 1-2 గంటల పాటు తప్పనిసరిగా నీటి ఉష్ణోగ్రత మరియు ఉప్పదనం (salinity) అనుకూలత (acclimatization) చేసుకోవాలి."
+                )
+            else:
+                reply = (
+                    "[SIMULATED ASSISTANT - Water Alert]:\n"
+                    "CRITICAL WATER QUALITY ALERT for your Larval Rearing Tank:\n"
+                    f"- Measured Temperature: 26°C (Target: 28–30°C) -> TOO LOW. Turn on tank heaters immediately to prevent metabolic slowdown.\n"
+                    f"- Measured Dissolved Oxygen: 4.2 mg/L (Target: > 5.0 mg/L) -> DEFICIENT. Check aeration stones and switch on secondary blower immediately to prevent mortality."
+                )
+            self.history.append({"role": "assistant", "content": reply})
+            return reply
 
         try:
             response = client.chat.completions.create(

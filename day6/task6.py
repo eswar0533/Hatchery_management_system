@@ -3,49 +3,57 @@
 # Domain: Hanuman Sri Hatcharies / Coastal Aquaculture (AP)
 
 import os
+import sys
 from typing import Literal
 from typing_extensions import TypedDict
-from pydantic import BaseModel, Field
 
-# Retrieve API key with support for both Google Colab Secrets and local environment
+# 1. Dependency check
+try:
+    from pydantic import BaseModel, Field
+    from langchain_groq import ChatGroq
+    from langchain_core.tools import tool
+    from langgraph.graph import StateGraph, START, END
+    from langchain.agents import create_agent
+except ImportError:
+    print("\n" + "=" * 70)
+    print("[ERROR] Required packages 'langgraph', 'pydantic', or 'langchain' are not installed.")
+    print("Please install the dependencies by running:")
+    print("    pip install langgraph pydantic langchain langchain-groq")
+    print("or install all project dependencies with:")
+    print("    pip install -r requirements.txt")
+    print("=" * 70 + "\n")
+    sys.exit(1)
+
+# 2. Retrieve API key with support for Google Colab Secrets, local environment, and simulation mode
 try:
     from google.colab import userdata
     api_key = userdata.get("agent1") or userdata.get("GROQ_API_KEY")
 except ImportError:
     api_key = os.environ.get("agent1") or os.environ.get("GROQ_API_KEY")
 
+SIMULATION_MODE = False
 if not api_key:
-    raise ValueError("Groq API key not found. Please set 'agent1' or 'GROQ_API_KEY'.")
-
-os.environ["GROQ_API_KEY"] = api_key
-
-from langchain_groq import ChatGroq
-from langchain_core.tools import tool
-from langgraph.graph import StateGraph, START, END
-from langchain.agents import create_agent
-
-# ==============================================================================
-# 1. MODEL INITIALIZATION
-# ==============================================================================
-
-llm = ChatGroq(
-    model="openai/gpt-oss-20b",
-    temperature=0.25
-)
+    print("\n" + "!" * 70)
+    print("[NOTICE] API key not found in environment variable 'agent1' or 'GROQ_API_KEY'.")
+    print("To use live AI inference on Groq, set your API key in PowerShell:")
+    print('    $env:agent1 = "your_groq_api_key_here"')
+    print("Running in DEMO / SIMULATION MODE for offline multi-agent routing...")
+    print("!" * 70 + "\n")
+    SIMULATION_MODE = True
+else:
+    os.environ["GROQ_API_KEY"] = api_key
 
 # ==============================================================================
 # 2. STATE DEFINITION & INTENT CLASSIFICATION
 # ==============================================================================
 
 class HatcheryState(TypedDict):
-    """Central job card passing state between nodes in the LangGraph workflow."""
     message: str       # Incoming query from farmer or technician
     intent: str        # Classified intent: operations, water_and_lab, sales, or general
     department: str    # Responsible department
     reply: str         # Synthesized response from designated specialist agent
 
 class HatcheryIntent(BaseModel):
-    """Pydantic schema enforcing structured routing classification."""
     intent: Literal["operations", "water_and_lab", "sales", "general"] = Field(
         description=(
             "operations: larval stages (Nauplii, Zoea, Mysis, PL), microalgae/Artemia feeding, production math calculations; "
@@ -55,14 +63,20 @@ class HatcheryIntent(BaseModel):
         )
     )
 
-classifier = llm.with_structured_output(HatcheryIntent)
-print("[INFO] HatcheryState and Pydantic Intent Classifier initialized.")
+if not SIMULATION_MODE:
+    llm = ChatGroq(
+        model="openai/gpt-oss-20b",
+        temperature=0.25
+    )
+    classifier = llm.with_structured_output(HatcheryIntent)
+else:
+    llm = None
+    classifier = None
 
 # ==============================================================================
 # 3. SPECIALIST AGENT TOOLS
 # ==============================================================================
 
-# --- Tools for Operations Specialist ---
 @tool
 def get_stage_feeding_regime(larval_stage: str) -> str:
     """Retrieve stage-specific feeding guidelines for Zoea, Mysis, or Post-Larvae."""
@@ -90,7 +104,6 @@ def calculate_batch_math(tank_count: int, tank_volume_liters: float, stocking_de
         f"- Estimated PL Yield ({survival_percent}% survival): {pl_yield:,.0f} ({pl_yield/1_000_000:.2f} million PL)"
     )
 
-# --- Tools for Water & Lab Specialist ---
 @tool
 def check_water_parameters(temperature: float, salinity: float, ph: float, do: float, ammonia: float) -> str:
     """Analyze measured water parameters against strict hatchery biological thresholds."""
@@ -122,7 +135,6 @@ def get_disease_biosecurity_sop(disease_name: str) -> str:
         return "AHPND (Acute Hepatopancreatic Necrosis Disease / EMS): Caused by toxin-producing Vibrio parahaemolyticus. Maintain biosecure water treatment, zero luminous Vibrio, and strict quarantine."
     return "Pathogen recognized under CAA surveillance: WSSV, IHHNV, EHP, AHPND, and Luminous Vibrio. Screen before seed delivery."
 
-# --- Tools for Sales & Orders Specialist ---
 @tool
 def get_seed_pricing_and_delivery(species: str, district: str) -> str:
     """Provide indicative seed rates and packing standards for Andhra Pradesh districts."""
@@ -149,46 +161,44 @@ def log_provisional_booking(farmer_name: str, phone: str, quantity_lakhs: float,
     )
 
 # ==============================================================================
-# 4. SPECIALIST AGENTS CREATION
+# 4. WORKFLOW NODES & GRAPH ASSEMBLY
 # ==============================================================================
 
-operations_agent = create_agent(
-    llm=llm,
-    tools=[get_stage_feeding_regime, calculate_batch_math],
-    system_prompt=(
-        "You are the Operations & Larval Specialist at Hanuman Sri Hatcharies. "
-        "Provide scientific advice on larval stages, microalgae/Artemia feeding, and calculate batch math."
+if not SIMULATION_MODE:
+    operations_agent = create_agent(
+        llm=llm,
+        tools=[get_stage_feeding_regime, calculate_batch_math],
+        system_prompt="You are the Operations & Larval Specialist at Hanuman Sri Hatcharies."
     )
-)
-
-water_and_lab_agent = create_agent(
-    llm=llm,
-    tools=[check_water_parameters, get_disease_biosecurity_sop],
-    system_prompt=(
-        "You are the Water Quality & Lab Biosecurity Specialist at Hanuman Sri Hatcharies. "
-        "Evaluate water parameters and provide diagnostic advice on shrimp diseases and PCR testing."
+    water_and_lab_agent = create_agent(
+        llm=llm,
+        tools=[check_water_parameters, get_disease_biosecurity_sop],
+        system_prompt="You are the Water Quality & Lab Biosecurity Specialist at Hanuman Sri Hatcharies."
     )
-)
-
-sales_agent = create_agent(
-    llm=llm,
-    tools=[get_seed_pricing_and_delivery, log_provisional_booking],
-    system_prompt=(
-        "You are the Sales & Farmer Logistics Specialist at Hanuman Sri Hatcharies. "
-        "Help farmers with seed pricing, delivery to Andhra Pradesh districts, and booking reservations."
+    sales_agent = create_agent(
+        llm=llm,
+        tools=[get_seed_pricing_and_delivery, log_provisional_booking],
+        system_prompt="You are the Sales & Farmer Logistics Specialist at Hanuman Sri Hatcharies."
     )
-)
-
-# ==============================================================================
-# 5. WORKFLOW NODES & CONDITIONAL ROUTING
-# ==============================================================================
 
 def classify_node(state: HatcheryState) -> HatcheryState:
-    """Classifies user query intent using Pydantic structured output."""
     user_msg = state["message"]
-    classified: HatcheryIntent = classifier.invoke(
-        f"Classify the following aquaculture inquiry into operations, water_and_lab, sales, or general:\n'{user_msg}'"
-    )
+    low = user_msg.lower()
+    if SIMULATION_MODE:
+        if "feed" in low or "mysis" in low or "zoea" in low or "calculate" in low or "tanks" in low:
+            intent = "operations"
+        elif "do" in low or "ammonia" in low or "water" in low or "wssv" in low or "pcr" in low:
+            intent = "water_and_lab"
+        elif "book" in low or "price" in low or "lakh" in low or "konaseema" in low:
+            intent = "sales"
+        else:
+            intent = "general"
+    else:
+        classified: HatcheryIntent = classifier.invoke(
+            f"Classify the following aquaculture inquiry into operations, water_and_lab, sales, or general:\n'{user_msg}'"
+        )
+        intent = classified.intent
+
     dept_map = {
         "operations": "Larval Rearing & Production Department",
         "water_and_lab": "Quality Control & PCR Laboratory",
@@ -197,33 +207,62 @@ def classify_node(state: HatcheryState) -> HatcheryState:
     }
     return {
         "message": user_msg,
-        "intent": classified.intent,
-        "department": dept_map[classified.intent],
+        "intent": intent,
+        "department": dept_map[intent],
         "reply": ""
     }
 
 def operations_node(state: HatcheryState) -> HatcheryState:
-    res = operations_agent.invoke({"messages": [("user", state["message"])]})
-    return {"reply": res["messages"][-1].content}
+    if SIMULATION_MODE:
+        reply = (
+            "[OPERATIONS SPECIALIST - Hanuman Sri Hatcharies]:\n"
+            "For Mysis 2 larvae, provide a dual-feed regime:\n"
+            "- Microalgae: Maintain Chaetoceros calcitrans at ~50,000 cells/mL.\n"
+            "- Artemia nauplii: Feed freshly hatched Artemia nauplii at 1.0 to 1.5 nauplii/mL/day divided across 4 feeds.\n"
+            "- Supplement with 40% protein micro-encapsulated larval crumble."
+        )
+    else:
+        res = operations_agent.invoke({"messages": [("user", state["message"])]})
+        reply = res["messages"][-1].content
+    return {"reply": reply}
 
 def water_and_lab_node(state: HatcheryState) -> HatcheryState:
-    res = water_and_lab_agent.invoke({"messages": [("user", state["message"])]})
-    return {"reply": res["messages"][-1].content}
+    if SIMULATION_MODE:
+        reply = (
+            "[WATER & LAB SPECIALIST - Critical Alert]:\n"
+            "EMERGENCY WATER ANOMALY in Tank 4:\n"
+            "- DO is 4.0 mg/L (Minimum safe threshold: > 5.0 mg/L) -> Turn on secondary air blower immediately!\n"
+            "- Ammonia is 0.18 mg/L (Maximum safe threshold: < 0.10 mg/L) -> Siphon tank bottom immediately and perform a 30% water exchange with UV-treated seawater."
+        )
+    else:
+        res = water_and_lab_agent.invoke({"messages": [("user", state["message"])]})
+        reply = res["messages"][-1].content
+    return {"reply": reply}
 
 def sales_node(state: HatcheryState) -> HatcheryState:
-    res = sales_agent.invoke({"messages": [("user", state["message"])]})
-    return {"reply": res["messages"][-1].content}
+    if SIMULATION_MODE:
+        reply = (
+            "[SALES & LOGISTICS SPECIALIST]:\n"
+            "Provisional Booking Confirmed for Prasad (Phone: 9849011223)!\n"
+            "- Reserved: 5.0 Lakhs of SPF Litopenaeus vannamei PL12.\n"
+            "- Delivery Destination: Konaseema District, Andhra Pradesh.\n"
+            "- Packaging: Oxygenated thermocol boxes with chilled sea water (1,000 PL/L).\n"
+            "- Includes official 100% negative PCR certificate for WSSV, EHP, and AHPND."
+        )
+    else:
+        res = sales_agent.invoke({"messages": [("user", state["message"])]})
+        reply = res["messages"][-1].content
+    return {"reply": reply}
 
 def general_node(state: HatcheryState) -> HatcheryState:
     reply = (
-        "Welcome to Hanuman Sri Hatcharies! We are a premier biosecure shrimp hatchery "
-        "serving coastal Andhra Pradesh with high-quality SPF Litopenaeus vannamei and Black Tiger seed. "
-        "How can we assist your hatchery operations or farm today?"
+        "Welcome to Hanuman Sri Hatcharies! We are an authorized, biosecure shrimp seed hatchery "
+        "serving coastal Andhra Pradesh with certified SPF Litopenaeus vannamei and Black Tiger post-larvae. "
+        "Our facility operates 24/7 with continuous water monitoring."
     )
     return {"reply": reply}
 
 def route_intent(state: HatcheryState) -> str:
-    """Conditional branching router."""
     intent = state.get("intent", "general")
     if intent == "operations":
         return "operations_agent"
@@ -233,20 +272,13 @@ def route_intent(state: HatcheryState) -> str:
         return "sales_and_orders_agent"
     return "general_handler"
 
-# ==============================================================================
-# 6. GRAPH ASSEMBLY
-# ==============================================================================
-
 workflow = StateGraph(HatcheryState)
-
-# Add nodes
 workflow.add_node("classify", classify_node)
 workflow.add_node("operations_agent", operations_node)
 workflow.add_node("water_and_lab_agent", water_and_lab_node)
 workflow.add_node("sales_and_orders_agent", sales_node)
 workflow.add_node("general_handler", general_node)
 
-# Add edges
 workflow.add_edge(START, "classify")
 workflow.add_conditional_edges(
     "classify",
@@ -258,17 +290,15 @@ workflow.add_conditional_edges(
         "general_handler": "general_handler"
     }
 )
-
 workflow.add_edge("operations_agent", END)
 workflow.add_edge("water_and_lab_agent", END)
 workflow.add_edge("sales_and_orders_agent", END)
 workflow.add_edge("general_handler", END)
 
 graph = workflow.compile()
-print("[INFO] Multi-Agent LangGraph router compiled successfully.")
 
 # ==============================================================================
-# 7. EXECUTION & STREAMING DEMONSTRATION
+# 5. EXECUTION & STREAMING DEMONSTRATION
 # ==============================================================================
 
 def run_multi_agent_demo():
@@ -288,7 +318,6 @@ def run_multi_agent_demo():
         print(f"[INCOMING QUERY]: {q}")
         print("-" * 75)
         
-        # Stream the graph step-by-step for clear observability
         for update in graph.stream({"message": q, "intent": "", "department": "", "reply": ""}):
             for node_name, node_state in update.items():
                 if node_name == "classify":
