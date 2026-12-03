@@ -106,6 +106,35 @@ def init_db():
             )
         """)
 
+        # 6. Day 7 Human-in-the-Loop Approval Checkpoints Table
+        cursor.execute("""
+            CREATE TABLE IF NOT EXISTS approval_requests (
+                id INTEGER PRIMARY KEY AUTOINCREMENT,
+                thread_id TEXT UNIQUE NOT NULL,
+                username TEXT DEFAULT 'farmer',
+                source TEXT DEFAULT 'web_form',
+                raw_message TEXT,
+                summary_line TEXT NOT NULL,
+                order_json TEXT NOT NULL,
+                current_node TEXT DEFAULT 'owner_approval',
+                status TEXT DEFAULT 'PENDING',
+                owner_note TEXT DEFAULT '',
+                decided_by TEXT DEFAULT '',
+                booking_id TEXT DEFAULT '',
+                reply TEXT DEFAULT '',
+                created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
+                decided_at TIMESTAMP
+            )
+        """)
+
+        # Ensure backwards-compatible column migrations for existing hatchery.db files
+        sb_cols = {r[1] for r in cursor.execute("PRAGMA table_info(seed_bookings)")}
+        if "username" not in sb_cols:
+            cursor.execute("ALTER TABLE seed_bookings ADD COLUMN username TEXT DEFAULT 'farmer'")
+        ch_cols = {r[1] for r in cursor.execute("PRAGMA table_info(chat_history)")}
+        if "username" not in ch_cols:
+            cursor.execute("ALTER TABLE chat_history ADD COLUMN username TEXT DEFAULT 'guest'")
+
         # 6. Pre-seed Default Users (Admin & Farmer)
         cursor.execute("SELECT COUNT(*) AS cnt FROM users")
         if cursor.fetchone()["cnt"] == 0:
@@ -141,6 +170,37 @@ def init_db():
                 INSERT INTO water_logs (tank_id, temperature, salinity, ph, dissolved_oxygen, ammonia, status, diagnosis)
                 VALUES ('LRT-Tank-01', 28.5, 32.0, 8.1, 6.2, 0.04, 'OPTIMAL', 'All parameters within safe biological thresholds for shrimp larvae.')
             """)
+
+        # 9. Pre-seed one Day 7 pending approval checkpoint for immediate HITL testing
+        cursor.execute("SELECT COUNT(*) AS cnt FROM approval_requests")
+        if cursor.fetchone()["cnt"] == 0:
+            sample_order = {
+                "farmer_name": "M. Srinivas",
+                "phone": "9440123456",
+                "district": "Bapatla",
+                "species": "Litopenaeus vannamei",
+                "pl_stage": "PL12",
+                "quantity_lakhs": 4.0,
+                "delivery_date": "2026-12-24",
+                "discount_percent": 5.0,
+                "rate_per_lakh_inr": 40000,
+                "subtotal_inr": 160000.0,
+                "discount_inr": 8000.0,
+                "total_inr": 152000.0,
+                "username": "srinivas"
+            }
+            sample_summary = "M. Srinivas (9440123456) · 4.0L Litopenaeus vannamei PL12 · Bapatla · 2026-12-24 · 5.0% off · Rs 152,000"
+            cursor.execute("""
+                INSERT INTO approval_requests (thread_id, username, source, raw_message, summary_line, order_json, current_node, status)
+                VALUES (?, ?, ?, ?, ?, ?, 'owner_approval', 'PENDING')
+            """, (
+                "thread-demo-hitl-001",
+                "srinivas",
+                "ai_chat",
+                "I'm M. Srinivas from Bapatla, phone 9440123456. Need 4 lakhs Vannamei PL12 for 2026-12-24 with 5% discount.",
+                sample_summary,
+                json.dumps(sample_order)
+            ))
 
         conn.commit()
 
@@ -188,21 +248,121 @@ def get_all_users() -> List[Dict[str, Any]]:
 # CRUD OPERATIONS & HELPERS
 # ==============================================================================
 
-def add_booking(farmer_name: str, phone: str, district: str, species: str, pl_stage: str, quantity_lakhs: float, delivery_date: str, username: str = "farmer") -> Dict[str, Any]:
-    booking_id = f"HS-{datetime.now().strftime('%y%m%d%H%M%S')}"
+def add_booking(
+    farmer_name: str,
+    phone: str,
+    district: str,
+    species: str,
+    pl_stage: str,
+    quantity_lakhs: float,
+    delivery_date: str,
+    username: str = "farmer",
+    booking_id: Optional[str] = None,
+    pcr_status: str = "VERIFIED_NEGATIVE",
+    status: str = "CONFIRMED",
+    estimated_price_inr: Optional[float] = None,
+) -> Dict[str, Any]:
+    booking_id = booking_id or f"HS-{datetime.now().strftime('%y%m%d%H%M%S')}"
     unit_price = 400.0 if "vanna" in species.lower() else 750.0
-    total_price = quantity_lakhs * 100000 * (unit_price / 1000.0)
+    total_price = estimated_price_inr if estimated_price_inr is not None else quantity_lakhs * 100000 * (unit_price / 1000.0)
 
     with get_connection() as conn:
         cursor = conn.cursor()
         cursor.execute("""
             INSERT INTO seed_bookings (booking_id, username, farmer_name, phone, district, species, pl_stage, quantity_lakhs, delivery_date, pcr_status, estimated_price_inr, status)
-            VALUES (?, ?, ?, ?, ?, ?, ?, ?, 'VERIFIED_NEGATIVE', ?, 'CONFIRMED')
-        """, (booking_id, username, farmer_name, phone, district, species, pl_stage, quantity_lakhs, delivery_date, total_price))
+            VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+        """, (booking_id, username, farmer_name, phone, district, species, pl_stage, quantity_lakhs, delivery_date, pcr_status, total_price, status))
         conn.commit()
         last_id = cursor.lastrowid
         cursor.execute("SELECT * FROM seed_bookings WHERE id = ?", (last_id,))
         return dict(cursor.fetchone())
+
+
+# ==============================================================================
+# DAY 7 HUMAN-IN-THE-LOOP APPROVAL CHECKPOINTS
+# ==============================================================================
+
+def create_approval_checkpoint(
+    thread_id: str,
+    username: str,
+    source: str,
+    raw_message: str,
+    order_dict: Dict[str, Any],
+    summary_line: str,
+) -> Dict[str, Any]:
+    with get_connection() as conn:
+        cursor = conn.cursor()
+        cursor.execute("""
+            INSERT INTO approval_requests (thread_id, username, source, raw_message, summary_line, order_json, current_node, status)
+            VALUES (?, ?, ?, ?, ?, ?, 'owner_approval', 'PENDING')
+        """, (thread_id, username, source, raw_message, summary_line, json.dumps(order_dict)))
+        conn.commit()
+        last_id = cursor.lastrowid
+        cursor.execute("SELECT * FROM approval_requests WHERE id = ?", (last_id,))
+        row = dict(cursor.fetchone())
+        row["order"] = json.loads(row["order_json"])
+        return row
+
+
+def get_approval_requests(username: Optional[str] = None, role: str = "admin", status: Optional[str] = None) -> List[Dict[str, Any]]:
+    with get_connection() as conn:
+        cursor = conn.cursor()
+        sql = "SELECT * FROM approval_requests WHERE 1=1"
+        params: List[Any] = []
+        if role != "admin" and username:
+            sql += " AND LOWER(username) = LOWER(?)"
+            params.append(username)
+        if status:
+            sql += " AND status = ?"
+            params.append(status)
+        sql += " ORDER BY CASE WHEN status='PENDING' THEN 0 ELSE 1 END, id DESC"
+        cursor.execute(sql, params)
+        rows = []
+        for r in cursor.fetchall():
+            d = dict(r)
+            try:
+                d["order"] = json.loads(d["order_json"])
+            except Exception:
+                d["order"] = {}
+            rows.append(d)
+        return rows
+
+
+def get_approval_by_thread(thread_id: str) -> Optional[Dict[str, Any]]:
+    with get_connection() as conn:
+        cursor = conn.cursor()
+        cursor.execute("SELECT * FROM approval_requests WHERE thread_id = ?", (thread_id,))
+        row = cursor.fetchone()
+        if not row:
+            return None
+        d = dict(row)
+        try:
+            d["order"] = json.loads(d["order_json"])
+        except Exception:
+            d["order"] = {}
+        return d
+
+
+def resolve_approval_checkpoint(
+    thread_id: str,
+    approved: bool,
+    owner_note: str = "",
+    decided_by: str = "eswar",
+    booking_id: str = "",
+    reply: str = "",
+) -> Optional[Dict[str, Any]]:
+    new_status = "APPROVED" if approved else "DECLINED"
+    next_node = "operations" if approved else "decline"
+    with get_connection() as conn:
+        cursor = conn.cursor()
+        cursor.execute("""
+            UPDATE approval_requests
+            SET status = ?, current_node = ?, owner_note = ?, decided_by = ?,
+                booking_id = ?, reply = ?, decided_at = CURRENT_TIMESTAMP
+            WHERE thread_id = ?
+        """, (new_status, next_node, owner_note, decided_by, booking_id, reply, thread_id))
+        conn.commit()
+    return get_approval_by_thread(thread_id)
 
 def get_all_bookings() -> List[Dict[str, Any]]:
     with get_connection() as conn:
@@ -335,6 +495,9 @@ def get_database_stats() -> Dict[str, Any]:
         cursor.execute("SELECT COUNT(*) AS total_chats FROM chat_history")
         c_stats = dict(cursor.fetchone())
 
+        cursor.execute("SELECT COUNT(*) AS pending_approvals FROM approval_requests WHERE status = 'PENDING'")
+        a_stats = dict(cursor.fetchone())
+
         return {
             "total_bookings": b_stats["total_bookings"],
             "total_lakhs": round(b_stats["total_lakhs"], 2),
@@ -343,6 +506,7 @@ def get_database_stats() -> Dict[str, Any]:
             "total_water_logs": w_stats["total_water_logs"],
             "total_batches": p_stats["total_batches"],
             "total_chats": c_stats["total_chats"],
+            "pending_approvals": a_stats["pending_approvals"],
             "db_path": DB_PATH,
             "db_size_kb": round(os.path.getsize(DB_PATH) / 1024, 2) if os.path.exists(DB_PATH) else 0
         }

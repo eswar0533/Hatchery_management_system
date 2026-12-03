@@ -7,16 +7,25 @@
 import os
 import sys
 import json
+import uuid
 import urllib.parse
 from http.server import HTTPServer, BaseHTTPRequestHandler
 from socketserver import ThreadingMixIn
 from datetime import datetime
+
+try:
+    from dotenv import load_dotenv
+    load_dotenv()
+except ImportError:
+    pass
 
 # Import domain components from daily modules & database
 import database
 from day2.task2 import SPECIES_CATALOG, WATER_STANDARDS
 from day5.task5 import HATCHERY_SOPS
 from day6.task6 import graph, check_water_parameters, calculate_batch_math, get_stage_feeding_regime, get_disease_biosecurity_sop
+from day7.tools import save_order as day7_save_order
+from day7.graph import extract_seed_order, Command as Day7Command, graph as day7_graph
 from chatbot_engine import answer_hatchery_or_internet_query
 
 HOST = os.environ.get("HOST", "0.0.0.0")
@@ -89,6 +98,12 @@ class HatcheryAppHandler(BaseHTTPRequestHandler):
         elif path == "/api/chat-history":
             session_id = urllib.parse.parse_qs(parsed.query).get("session_id", ["default_session"])[0]
             self._send_json(database.get_chat_history(session_id))
+        elif path == "/api/approvals":
+            qs = urllib.parse.parse_qs(parsed.query)
+            username = qs.get("username", [""])[0]
+            role = qs.get("role", ["admin"])[0]
+            status_filter = qs.get("status", [None])[0]
+            self._send_json(database.get_approval_requests(username=username, role=role, status=status_filter))
         else:
             self._send_json({"error": "Endpoint not found"}, status=404)
 
@@ -155,6 +170,7 @@ class HatcheryAppHandler(BaseHTTPRequestHandler):
                 "reply": reply,
                 "language": result.get("language", "en"),
                 "source": result.get("source", "Hatchery Knowledge Base"),
+                "checkpoint": result.get("checkpoint"),
                 "timestamp": datetime.now().strftime("%H:%M:%S")
             })
 
@@ -202,7 +218,7 @@ class HatcheryAppHandler(BaseHTTPRequestHandler):
                 "summary": f"{tanks} tanks x {vol:,.0f} L = {calc_row['total_water_volume_liters']:,.0f} L water | {calc_row['initial_nauplii_stocked']/1_000_000:.2f}M Nauplii @ {survival}% = {calc_row['estimated_pl_production']/1_000_000:.2f}M PL"
             })
 
-        # 5. Bookings CRUD
+        # 5. Bookings CRUD & Day 7 Owner Approval Checkpoints
         elif path == "/api/book":
             farmer_name = data.get("farmer_name", "").strip()
             phone = data.get("phone", "").strip()
@@ -210,11 +226,113 @@ class HatcheryAppHandler(BaseHTTPRequestHandler):
             species = data.get("species", "Litopenaeus vannamei")
             pl_stage = data.get("pl_stage", "PL12")
             quantity = float(data.get("quantity_lakhs", 1.0))
+            discount_pct = float(data.get("discount_percent", 0.0) or 0.0)
             delivery_date = data.get("delivery_date", datetime.now().strftime("%Y-%m-%d"))
             username = data.get("username", "farmer")
+            require_approval = data.get("require_approval", True)
 
-            record = database.add_booking(farmer_name, phone, district, species, pl_stage, quantity, delivery_date, username)
-            self._send_json({"success": True, "record": record})
+            if require_approval:
+                try:
+                    order_dict = extract_seed_order(
+                        "",
+                        structured_override={
+                            "farmer_name": farmer_name,
+                            "phone": phone,
+                            "district": district,
+                            "species": species,
+                            "pl_stage": pl_stage,
+                            "quantity_lakhs": quantity,
+                            "delivery_date": delivery_date,
+                            "discount_percent": discount_pct,
+                        },
+                    )
+                    order_dict["username"] = username
+                    thread_id = f"book-{uuid.uuid4().hex[:10]}"
+                    cp = database.create_approval_checkpoint(
+                        thread_id=thread_id,
+                        username=username,
+                        source="booking_form",
+                        raw_message=f"Booking form: {order_dict['summary_line']}",
+                        order_dict=order_dict,
+                        summary_line=order_dict["summary_line"],
+                    )
+                    self._send_json({"success": True, "interrupted": True, "checkpoint": cp})
+                except Exception as e:
+                    self._send_json({"success": False, "error": str(e)}, status=400)
+            else:
+                record = database.add_booking(farmer_name, phone, district, species, pl_stage, quantity, delivery_date, username)
+                self._send_json({"success": True, "interrupted": False, "record": record})
+
+        elif path == "/api/approvals/submit":
+            message = data.get("message", "").strip()
+            username = data.get("username", "farmer")
+            if not message:
+                self._send_json({"success": False, "error": "Please enter an order message for Sales extraction."}, status=400)
+                return
+            try:
+                order_dict = extract_seed_order(message)
+                order_dict["username"] = username
+                thread_id = f"hitl-{uuid.uuid4().hex[:10]}"
+                cp = database.create_approval_checkpoint(
+                    thread_id=thread_id,
+                    username=username,
+                    source="day7_playground",
+                    raw_message=message,
+                    order_dict=order_dict,
+                    summary_line=order_dict["summary_line"],
+                )
+                self._send_json({"success": True, "interrupted": True, "checkpoint": cp})
+            except Exception as e:
+                self._send_json({"success": False, "stopped_at": "sales", "error": str(e)}, status=400)
+
+        elif path == "/api/approvals/decide":
+            role = data.get("role", "user")
+            if role != "admin":
+                self._send_json({"success": False, "error": "Forbidden: Only Hatchery Owner / Admin can approve or decline orders."}, status=403)
+                return
+            thread_id = data.get("thread_id", "").strip()
+            decision = str(data.get("decision", "no")).strip().lower()
+            owner_note = data.get("owner_note", "").strip()
+            decided_by = data.get("decided_by", "eswar")
+
+            cp = database.get_approval_by_thread(thread_id)
+            if not cp:
+                self._send_json({"success": False, "error": f"Checkpoint '{thread_id}' not found."}, status=404)
+                return
+            if cp["status"] != "PENDING":
+                self._send_json({"success": False, "error": f"Checkpoint already resolved as {cp['status']}."}, status=400)
+                return
+
+            approved = decision in ("yes", "y", "approve", "approved", "true")
+            order = dict(cp["order"])
+            order.setdefault("username", cp["username"])
+            booking_id = ""
+
+            if approved:
+                saved = day7_save_order(order, sync_sqlite=True)
+                booking_id = saved["booking_id"]
+                note_txt = f" (Owner note: {owner_note})" if owner_note else ""
+                reply = (
+                    f"Confirmed, {saved['farmer_name']}! Booking ID {booking_id} saved to SQLite & orders.csv: "
+                    f"{saved['quantity_lakhs']}L {saved['species']} ({saved['pl_stage']}) for {saved['district']} "
+                    f"on {saved['delivery_date']}, Rs {saved['total_inr']:,.0f}.{note_txt}"
+                )
+            else:
+                reason = f" Reason: {owner_note}" if owner_note else ""
+                reply = (
+                    f"Declined by owner. No booking was saved for {order.get('farmer_name', 'customer')} "
+                    f"({order.get('quantity_lakhs', '?')}L {order.get('species', 'seed')}).{reason}"
+                )
+
+            updated = database.resolve_approval_checkpoint(
+                thread_id=thread_id,
+                approved=approved,
+                owner_note=owner_note,
+                decided_by=decided_by,
+                booking_id=booking_id,
+                reply=reply,
+            )
+            self._send_json({"success": True, "approved": approved, "checkpoint": updated, "reply": reply})
 
         elif path == "/api/bookings/update-status":
             booking_id = data.get("booking_id")
@@ -262,11 +380,74 @@ class HatcheryAppHandler(BaseHTTPRequestHandler):
                     "status": "PASS" if is_pass else "FAIL"
                 })
 
+            # Day 7 Approval Graph checks
+            d7_cases = []
+            try:
+                t7_thread = f"test-{uuid.uuid4().hex[:8]}"
+                res_pause = day7_graph.invoke(
+                    {"message": "I'm TestFarmer from Konaseema, phone 9848011223, 2 lakhs Vannamei PL12 for 2026-12-25"},
+                    {"configurable": {"thread_id": t7_thread}},
+                )
+                paused_ok = "__interrupt__" in res_pause
+                d7_cases.append({
+                    "id": 7,
+                    "category": "Day 7 HITL Interrupt",
+                    "query": "Sales extracts order -> owner_approval pauses with __interrupt__",
+                    "expected": "__interrupt__ payload present",
+                    "answer_snippet": res_pause["__interrupt__"][0].value["summary"] if paused_ok else "No interrupt",
+                    "status": "PASS" if paused_ok else "FAIL",
+                })
+                if paused_ok:
+                    passed_count += 1
+
+                res_no = day7_graph.invoke(Day7Command(resume="no"), {"configurable": {"thread_id": t7_thread}})
+                declined_ok = res_no.get("approved") is False and "couldn't" in res_no.get("reply", "").lower() or "could not" in res_no.get("reply", "").lower()
+                d7_cases.append({
+                    "id": 8,
+                    "category": "Day 7 Command(resume='no')",
+                    "query": "Owner declines -> routes to decline node without saving",
+                    "expected": "approved=False & polite decline reply",
+                    "answer_snippet": res_no.get("reply", "")[:100],
+                    "status": "PASS" if declined_ok else "FAIL",
+                })
+                if declined_ok:
+                    passed_count += 1
+            except Exception as exc:
+                d7_cases.append({
+                    "id": 7,
+                    "category": "Day 7 HITL",
+                    "query": "Interrupt & Resume test",
+                    "expected": "PASS",
+                    "answer_snippet": str(exc),
+                    "status": "FAIL",
+                })
+
+            try:
+                extract_seed_order("I want 3 donuts for Friday")
+                bad_rejected = False
+                bad_msg = "Unexpectedly accepted"
+            except Exception as exc:
+                bad_rejected = True
+                bad_msg = str(exc)[:100]
+            if bad_rejected:
+                passed_count += 1
+            d7_cases.append({
+                "id": 9,
+                "category": "Day 7 Pydantic Guardrail",
+                "query": "I want 3 donuts for Friday",
+                "expected": "ValidationError before owner_approval",
+                "answer_snippet": bad_msg,
+                "status": "PASS" if bad_rejected else "FAIL",
+            })
+
+            all_results = test_results + d7_cases
+            total_tests = len(all_results)
+
             self._send_json({
-                "total": len(cases),
+                "total": total_tests,
                 "passed": passed_count,
-                "accuracy": f"{(passed_count/len(cases))*100:.1f}%",
-                "results": test_results
+                "accuracy": f"{(passed_count/total_tests)*100:.1f}%",
+                "results": all_results
             })
         else:
             self._send_json({"error": "Unknown POST route"}, status=404)
@@ -368,6 +549,10 @@ HTML_TEMPLATE = """<!DOCTYPE html>
     <button onclick="setTab('chat')" id="tab-btn-chat" class="tab-btn px-4 py-2 rounded-xl text-xs font-semibold transition flex items-center gap-2 tab-active">
       <i class="fa-solid fa-robot text-cyan-400"></i> AI Hatchery Advisor
     </button>
+    <button onclick="setTab('approvals')" id="tab-btn-approvals" class="tab-btn px-4 py-2 rounded-xl text-xs font-semibold transition flex items-center gap-2 text-slate-400 hover:text-white">
+      <i class="fa-solid fa-stamp text-amber-400"></i> Owner Approval (Day 7)
+      <span id="pending-badge" class="hidden px-1.5 py-0.5 rounded-full bg-amber-500 text-slate-950 font-extrabold text-[10px]">0</span>
+    </button>
     <button onclick="setTab('bookings')" id="tab-btn-bookings" class="tab-btn px-4 py-2 rounded-xl text-xs font-semibold transition flex items-center gap-2 text-slate-400 hover:text-white">
       <i class="fa-solid fa-clipboard-list text-emerald-400"></i> <span id="tab-bookings-label">Seed Bookings Manager</span>
     </button>
@@ -424,7 +609,7 @@ HTML_TEMPLATE = """<!DOCTYPE html>
                   <button onclick="sendQuickPrompt('What is the microalgae feeding schedule for Zoea 2?')" class="px-2.5 py-1.5 bg-slate-900 hover:bg-slate-700 rounded-lg text-cyan-300 border border-slate-700/80 transition">🌱 Zoea Feeding</button>
                   <button onclick="sendQuickPrompt('DO is 4.1 mg/L and ammonia is 0.15 mg/L in tank 3. What to do?')" class="px-2.5 py-1.5 bg-slate-900 hover:bg-slate-700 rounded-lg text-rose-300 border border-slate-700/80 transition">⚠️ Emergency Water Alert</button>
                   <button onclick="sendQuickPrompt('వనామి PL12 సీడ్ ధర ఎంత? కొవ్వూరు చెరువుకు పంపగలరా?')" class="px-2.5 py-1.5 bg-slate-900 hover:bg-slate-700 rounded-lg text-amber-300 border border-slate-700/80 transition">🇮🇳 తెలుగు ఎంక్వైరీ</button>
-                  <button onclick="sendQuickPrompt('I want to book 5 lakhs of Vannamei PL12 for Konaseema district.')" class="px-2.5 py-1.5 bg-slate-900 hover:bg-slate-700 rounded-lg text-emerald-300 border border-slate-700/80 transition">📦 Book Shrimp Seed</button>
+                  <button onclick="sendQuickPrompt('I am Ravi from Konaseema, phone 9848011223, I want to book 5 lakhs of Vannamei PL12 for 2026-12-24')" class="px-2.5 py-1.5 bg-slate-900 hover:bg-slate-700 rounded-lg text-emerald-300 border border-slate-700/80 transition">📦 Draft Order (Day 7 HITL)</button>
                 </div>
               </div>
             </div>
@@ -458,8 +643,74 @@ HTML_TEMPLATE = """<!DOCTYPE html>
             </div>
             <div class="p-3 bg-slate-900/80 rounded-xl border border-emerald-500/20">
               <p class="font-bold text-emerald-400 flex items-center gap-1.5"><i class="fa-solid fa-truck-fast"></i> Sales & Logistics Specialist</p>
-              <p class="text-slate-400 text-[11px] mt-0.5">AP district delivery, pricing, seed booking.</p>
+              <p class="text-slate-400 text-[11px] mt-0.5">AP district delivery, pricing, SeedOrder extraction.</p>
             </div>
+            <div class="p-3 bg-slate-900/80 rounded-xl border border-amber-500/30">
+              <p class="font-bold text-amber-400 flex items-center gap-1.5"><i class="fa-solid fa-stamp"></i> Day 7 Owner Approval Gate</p>
+              <p class="text-slate-400 text-[11px] mt-0.5"><code>interrupt()</code> pauses every booking until Owner clicks Approve.</p>
+            </div>
+          </div>
+        </div>
+      </div>
+    </div>
+
+    <!-- 1B. DAY 7 OWNER APPROVAL & HAND-OFF PIPELINE TAB -->
+    <div id="tab-approvals" class="tab-panel hidden space-y-6">
+      <div class="glass rounded-2xl p-6 border border-slate-800 space-y-6">
+        <div class="flex flex-col md:flex-row items-start md:items-center justify-between gap-3">
+          <div>
+            <h2 class="text-lg font-bold text-white flex items-center gap-2">
+              <i class="fa-solid fa-stamp text-amber-400"></i> Day 7 Human-in-the-Loop (HITL) · Owner Approval Graph
+            </h2>
+            <p class="text-xs text-slate-400">Rule: <b>"Nothing is saved to SQLite or orders.csv until the Hatchery Owner says yes."</b> Drafts pause at <code>owner_approval</code> via <code>interrupt()</code>.</p>
+          </div>
+          <button onclick="loadApprovals()" class="px-3 py-1.5 bg-slate-800 hover:bg-slate-700 rounded-lg text-cyan-300 text-xs font-semibold border border-slate-700">
+            <i class="fa-solid fa-rotate"></i> Refresh Checkpoints
+          </button>
+        </div>
+
+        <!-- Visual 4-Node LangGraph Diagram -->
+        <div class="p-4 rounded-2xl bg-slate-950/80 border border-slate-800">
+          <p class="text-[11px] font-bold uppercase tracking-wider text-slate-400 mb-3">4-Node Approval State Graph (<code>START &rarr; sales &rarr; owner_approval &rarr; operations / decline &rarr; END</code>)</p>
+          <div class="flex flex-wrap items-center gap-2 text-xs font-mono">
+            <span id="gnode-start" class="px-3 py-1.5 rounded-full bg-slate-800 border border-slate-600 text-slate-200">START</span>
+            <i class="fa-solid fa-arrow-right text-slate-500"></i>
+            <span id="gnode-sales" class="px-3.5 py-2 rounded-xl bg-cyan-950/60 border border-cyan-500/40 text-cyan-300">1. sales<br><span class="text-[10px] text-slate-400">SeedOrder + Price</span></span>
+            <i class="fa-solid fa-arrow-right text-slate-500"></i>
+            <span id="gnode-owner" class="px-3.5 py-2 rounded-xl bg-amber-500/20 border-2 border-amber-400 text-amber-300 font-bold">2. owner_approval<br><span class="text-[10px] text-amber-200/80">interrupt() checkpoint</span></span>
+            <i class="fa-solid fa-code-branch text-slate-500"></i>
+            <div class="flex flex-col gap-1.5">
+              <span id="gnode-ops" class="px-3 py-1 rounded-xl bg-emerald-950/50 border border-emerald-500/40 text-emerald-300">yes &rarr; 3a. operations (Save SQLite + CSV)</span>
+              <span id="gnode-dec" class="px-3 py-1 rounded-xl bg-rose-950/50 border border-rose-500/40 text-rose-300">no &rarr; 3b. decline (Polite reply, 0 writes)</span>
+            </div>
+          </div>
+        </div>
+
+        <!-- Day 7 Natural Language Draft Tester -->
+        <div class="p-5 rounded-2xl bg-slate-900/80 border border-slate-800 space-y-3">
+          <div class="flex items-center justify-between flex-wrap gap-2">
+            <h3 class="text-sm font-bold text-white flex items-center gap-2">
+              <i class="fa-solid fa-wand-magic-sparkles text-cyan-400"></i> Submit Natural-Language Order to Sales Agent (Test Validation &amp; Interrupt)
+            </h3>
+            <div class="flex gap-2 text-[11px]">
+              <button type="button" onclick="fillApprovalTest('I am Prasad from Konaseema, phone 9849011223, 5 lakhs Vannamei PL12 for 2026-12-24 with 10% discount')" class="px-2.5 py-1 rounded-lg bg-slate-800 hover:bg-slate-700 text-emerald-300 border border-slate-700">Valid + 10% Discount</button>
+              <button type="button" onclick="fillApprovalTest('I want 3 donuts for Friday')" class="px-2.5 py-1 rounded-lg bg-slate-800 hover:bg-slate-700 text-rose-300 border border-slate-700">Invalid Item (&quot;3 donuts&quot;)</button>
+            </div>
+          </div>
+          <form onsubmit="submitApprovalDraft(event)" class="flex flex-col sm:flex-row gap-2.5">
+            <input id="hitl-draft-input" type="text" placeholder="e.g. I'm Ravi from Bapatla, phone 9440123456, 3 lakhs Black Tiger PL15 for 2026-12-28" class="flex-1 bg-slate-950 border border-slate-700 rounded-xl px-4 py-2.5 text-xs text-white">
+            <button type="submit" class="bg-amber-600 hover:bg-amber-500 text-white px-5 py-2.5 rounded-xl text-xs font-bold transition flex items-center justify-center gap-2">
+              <i class="fa-solid fa-play"></i> Run Sales &amp; Pause
+            </button>
+          </form>
+          <div id="hitl-submit-feedback" class="hidden p-3 rounded-xl text-xs"></div>
+        </div>
+
+        <!-- Pending & Resolved Checkpoints Queue -->
+        <div class="space-y-3">
+          <h3 class="text-xs font-bold uppercase tracking-wider text-slate-400">Paused &amp; Resolved Checkpoints (SQLite <code>approval_requests</code>)</h3>
+          <div id="approvals-list" class="space-y-3">
+            <p class="text-xs text-slate-500">Loading checkpoints...</p>
           </div>
         </div>
       </div>
@@ -640,6 +891,14 @@ HTML_TEMPLATE = """<!DOCTYPE html>
               <label class="text-xs text-slate-400 block mb-1">Preferred Delivery Date</label>
               <input id="book-date" type="date" class="w-full bg-slate-950 border border-slate-700 rounded-xl p-2.5 text-xs text-white">
             </div>
+            <div>
+              <label class="text-xs text-slate-400 block mb-1">Requested Discount (%)</label>
+              <input id="book-discount" type="number" step="1" min="0" max="30" value="0" class="w-full bg-slate-950 border border-slate-700 rounded-xl p-2.5 text-xs text-white">
+            </div>
+            <div class="md:col-span-2 flex items-center gap-2 pt-2">
+              <input id="book-hitl" type="checkbox" checked class="w-4 h-4 accent-amber-500">
+              <label for="book-hitl" class="text-xs text-amber-300 font-semibold">Route through Day 7 Owner Approval Gate (<code>interrupt()</code> before saving)</label>
+            </div>
             <div class="flex items-end">
               <button type="submit" class="w-full bg-emerald-600 hover:bg-emerald-500 text-white py-2.5 rounded-xl text-xs font-bold transition flex items-center justify-center gap-2 shadow-lg shadow-emerald-600/30">
                 <i class="fa-solid fa-save"></i> Submit Booking
@@ -786,6 +1045,27 @@ HTML_TEMPLATE = """<!DOCTYPE html>
           <div class="p-5 bg-slate-900/80 rounded-2xl border border-slate-800 text-center">
             <p class="text-xs text-slate-400">Estimated Harvest (PL10-PL15)</p>
             <p id="res-pl" class="text-2xl font-bold text-emerald-400 mt-1">12.00 M PL</p>
+          </div>
+        </div>
+
+        <div class="mt-4">
+          <h3 class="text-xs font-bold uppercase tracking-wider text-slate-400 mb-3">Saved Batch Yield Calculations (Table: <code>batch_production</code>)</h3>
+          <div class="overflow-x-auto border border-slate-800 rounded-xl">
+            <table class="w-full text-left text-xs">
+              <thead class="bg-slate-950 text-slate-400 uppercase">
+                <tr>
+                  <th class="p-3">Batch Code</th>
+                  <th class="p-3">Tanks</th>
+                  <th class="p-3">Total Water</th>
+                  <th class="p-3">Nauplii Stocked</th>
+                  <th class="p-3">Survival %</th>
+                  <th class="p-3">Est. PL Output</th>
+                </tr>
+              </thead>
+              <tbody id="batch-history-tbody" class="divide-y divide-slate-800 font-mono">
+                <tr><td colspan="6" class="p-4 text-center text-slate-500">Calculate a batch above to persist to SQLite.</td></tr>
+              </tbody>
+            </table>
           </div>
         </div>
       </div>
@@ -1004,6 +1284,13 @@ HTML_TEMPLATE = """<!DOCTYPE html>
 
       loadDBStats();
       loadBookings();
+      loadApprovals();
+      loadChatHistory();
+      const hitlChk = document.getElementById('book-hitl');
+      if (hitlChk) {
+        hitlChk.checked = true;
+        hitlChk.disabled = !isAdmin;
+      }
     }
 
     // Modal controls
@@ -1117,7 +1404,9 @@ HTML_TEMPLATE = """<!DOCTYPE html>
       if (tabId === 'database') { loadDBStats(); runSQL(); }
       if (tabId === 'users') loadUsers();
       if (tabId === 'bookings') loadBookings();
+      if (tabId === 'approvals') loadApprovals();
       if (tabId === 'water') loadWaterLogs();
+      if (tabId === 'calculator') loadBatchHistory();
       if (tabId === 'sops') loadSOPs();
     }
 
@@ -1193,10 +1482,26 @@ HTML_TEMPLATE = """<!DOCTYPE html>
         });
         const data = await res.json();
         appendChatMessage(data.department || 'Assistant', data.reply, 'assistant', data.intent, data.source);
+        if (data.checkpoint) {
+          loadApprovals();
+        }
         loadDBStats();
       } catch (err) {
         appendChatMessage('System', 'Error communicating with server: ' + err, 'error');
       }
+    }
+
+    async function loadChatHistory() {
+      try {
+        const res = await fetch('/api/chat-history?session_id=user_' + encodeURIComponent(currentUser.username));
+        const rows = await res.json();
+        const box = document.getElementById('chat-messages');
+        // Keep the initial welcome card and append saved turns
+        while (box.children.length > 1) box.removeChild(box.lastChild);
+        rows.forEach(r => {
+          appendChatMessage(r.role === 'user' ? currentUser.full_name : (r.department || 'Assistant'), r.message, r.role, r.intent);
+        });
+      } catch (e) {}
     }
 
     function sendQuickPrompt(promptText) {
@@ -1306,7 +1611,31 @@ HTML_TEMPLATE = """<!DOCTYPE html>
       document.getElementById('res-volume').innerText = data.total_volume_liters.toLocaleString() + ' L';
       document.getElementById('res-nauplii').innerText = data.total_nauplii_millions + ' M';
       document.getElementById('res-pl').innerText = data.estimated_pl_millions + ' M PL';
+      loadBatchHistory();
       loadDBStats();
+    }
+
+    async function loadBatchHistory() {
+      try {
+        const res = await fetch('/api/batch-history');
+        const rows = await res.json();
+        const tbody = document.getElementById('batch-history-tbody');
+        if (!tbody) return;
+        if (!rows.length) {
+          tbody.innerHTML = '<tr><td colspan="6" class="p-4 text-center text-slate-500">Calculate a batch above to persist to SQLite.</td></tr>';
+          return;
+        }
+        tbody.innerHTML = rows.map(b => `
+          <tr class="hover:bg-slate-900/60">
+            <td class="p-3 font-bold text-indigo-300">${b.batch_code}</td>
+            <td class="p-3">${b.tank_count} x ${(b.tank_volume_liters||0).toLocaleString()} L</td>
+            <td class="p-3 text-cyan-300">${(b.total_water_volume_liters||0).toLocaleString()} L</td>
+            <td class="p-3 text-amber-300">${((b.initial_nauplii_stocked||0)/1000000).toFixed(2)} M</td>
+            <td class="p-3">${b.survival_rate_percent}%</td>
+            <td class="p-3 font-bold text-emerald-400">${((b.estimated_pl_production||0)/1000000).toFixed(2)} M PL</td>
+          </tr>
+        `).join('');
+      } catch(e) {}
     }
 
     // Bookings CRUD & Admin Status Changer
@@ -1378,16 +1707,148 @@ HTML_TEMPLATE = """<!DOCTYPE html>
         species: document.getElementById('book-species').value,
         pl_stage: document.getElementById('book-stage').value,
         quantity_lakhs: parseFloat(document.getElementById('book-quantity').value),
+        discount_percent: parseFloat(document.getElementById('book-discount').value || 0),
         delivery_date: document.getElementById('book-date').value || new Date().toISOString().split('T')[0],
-        username: currentUser.username
+        username: currentUser.username,
+        require_approval: document.getElementById('book-hitl').checked
       };
-      await fetch('/api/book', {
+      const res = await fetch('/api/book', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify(payload)
       });
-      alert('Seed Booking Confirmed and saved to SQLite for ' + payload.farmer_name + '!');
+      const data = await res.json();
+      if (!data.success) {
+        alert('Validation error at Sales node: ' + data.error);
+        return;
+      }
+      if (data.interrupted) {
+        alert(`Paused at owner_approval (thread: ${data.checkpoint.thread_id}). Nothing is saved until the Hatchery Owner approves in the "Owner Approval (Day 7)" tab!`);
+        loadApprovals();
+        setTab('approvals');
+      } else {
+        alert('Seed Booking Confirmed and saved to SQLite for ' + payload.farmer_name + '!');
+        loadBookings();
+      }
+    }
+
+    // =========================================================================
+    // DAY 7 HUMAN-IN-THE-LOOP OWNER APPROVAL FUNCTIONS
+    // =========================================================================
+    function fillApprovalTest(text) {
+      document.getElementById('hitl-draft-input').value = text;
+    }
+
+    async function submitApprovalDraft(e) {
+      e.preventDefault();
+      const msg = document.getElementById('hitl-draft-input').value.trim();
+      const fb = document.getElementById('hitl-submit-feedback');
+      if (!msg) return;
+
+      const res = await fetch('/api/approvals/submit', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ message: msg, username: currentUser.username })
+      });
+      const data = await res.json();
+      fb.classList.remove('hidden');
+      if (data.success) {
+        fb.className = 'p-3 rounded-xl text-xs border border-amber-500/40 bg-amber-950/30 text-amber-200';
+        fb.innerHTML = `<b>⏸️ Paused at <code>owner_approval</code> (<code>__interrupt__</code>):</b> Thread <code>${data.checkpoint.thread_id}</code> &bull; ${data.checkpoint.summary_line}`;
+        document.getElementById('hitl-draft-input').value = '';
+        loadApprovals();
+      } else {
+        fb.className = 'p-3 rounded-xl text-xs border border-rose-500/40 bg-rose-950/30 text-rose-300';
+        fb.innerHTML = `<b>⛔ Stopped at <code>sales</code> (Owner NOT interrupted):</b> ${data.error}`;
+      }
+    }
+
+    async function loadApprovals() {
+      try {
+        const res = await fetch(`/api/approvals?username=${encodeURIComponent(currentUser.username)}&role=${encodeURIComponent(currentUser.role)}`);
+        const items = await res.json();
+        const pendingCount = items.filter(x => x.status === 'PENDING').length;
+        const badge = document.getElementById('pending-badge');
+        if (badge) {
+          badge.innerText = pendingCount;
+          badge.classList.toggle('hidden', pendingCount === 0);
+        }
+
+        const list = document.getElementById('approvals-list');
+        if (!list) return;
+        if (!items.length) {
+          list.innerHTML = '<p class="text-xs text-slate-500 p-4 border border-slate-800 rounded-xl">No approval checkpoints yet. Submit a draft order above or from the Seed Bookings tab.</p>';
+          return;
+        }
+
+        const isAdmin = currentUser.role === 'admin';
+        list.innerHTML = items.map(cp => {
+          const isPending = cp.status === 'PENDING';
+          const isApproved = cp.status === 'APPROVED';
+          const badgeCls = isPending
+            ? 'bg-amber-500/20 text-amber-300 border-amber-500/40'
+            : (isApproved ? 'bg-emerald-500/20 text-emerald-300 border-emerald-500/40' : 'bg-rose-500/20 text-rose-300 border-rose-500/40');
+          const statusLabel = isPending ? '⏸️ PAUSED @ owner_approval' : (isApproved ? '✅ APPROVED → operations' : '❌ DECLINED → decline');
+          const o = cp.order || {};
+
+          const adminControls = (isPending && isAdmin) ? `
+            <div class="mt-3 pt-3 border-t border-slate-800 flex flex-col sm:flex-row gap-2 items-stretch sm:items-center">
+              <input id="note-${cp.thread_id}" type="text" placeholder="Optional owner note (e.g. Approved for morning dispatch)..." class="flex-1 bg-slate-950 border border-slate-700 rounded-xl px-3 py-2 text-xs text-white">
+              <div class="flex gap-2">
+                <button onclick="decideApproval('${cp.thread_id}', 'yes')" class="px-4 py-2 rounded-xl bg-emerald-600 hover:bg-emerald-500 text-white font-bold text-xs flex items-center gap-1.5 transition">
+                  <i class="fa-solid fa-check"></i> Approve (yes)
+                </button>
+                <button onclick="decideApproval('${cp.thread_id}', 'no')" class="px-4 py-2 rounded-xl bg-rose-700 hover:bg-rose-600 text-white font-bold text-xs flex items-center gap-1.5 transition">
+                  <i class="fa-solid fa-xmark"></i> Decline (no)
+                </button>
+              </div>
+            </div>
+          ` : (isPending && !isAdmin ? `<p class="mt-2 text-[11px] text-amber-300/80"><i class="fa-solid fa-clock"></i> Waiting for Hatchery Owner (Admin) approval. Switch role to Admin to test approving.</p>` : '');
+
+          const resultNote = cp.reply ? `<div class="mt-2 p-2.5 rounded-xl bg-slate-950 border border-slate-800 text-[11px] text-slate-300"><b>Graph Output:</b> ${cp.reply}</div>` : '';
+
+          return `
+            <div class="p-4 rounded-2xl bg-slate-900/80 border border-slate-800 shadow-md">
+              <div class="flex flex-wrap items-center justify-between gap-2">
+                <div class="flex items-center gap-2 flex-wrap">
+                  <span class="px-2.5 py-0.5 rounded-full border text-[10px] font-bold ${badgeCls}">${statusLabel}</span>
+                  <span class="font-mono text-[11px] text-cyan-400">thread: ${cp.thread_id}</span>
+                  <span class="text-[10px] px-2 py-0.5 rounded bg-slate-800 text-slate-400 font-mono">${cp.source}</span>
+                </div>
+                <span class="text-[11px] text-slate-500 font-mono">${cp.created_at}</span>
+              </div>
+              <p class="mt-2 text-sm font-bold text-white">${cp.summary_line}</p>
+              <p class="text-[11px] text-slate-400 mt-1">Subtotal: ₹${(o.subtotal_inr||0).toLocaleString()} &bull; Discount: ${o.discount_percent||0}% &bull; Final Total: <b class="text-amber-300">₹${(o.total_inr||0).toLocaleString()}</b>${cp.booking_id ? ` &bull; Saved ID: <b class="text-emerald-400">${cp.booking_id}</b>` : ''}</p>
+              ${resultNote}
+              ${adminControls}
+            </div>
+          `;
+        }).join('');
+      } catch(e) {}
+    }
+
+    async function decideApproval(threadId, decision) {
+      const noteEl = document.getElementById('note-' + threadId);
+      const ownerNote = noteEl ? noteEl.value.trim() : '';
+      const res = await fetch('/api/approvals/decide', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          thread_id: threadId,
+          decision: decision,
+          owner_note: ownerNote,
+          decided_by: currentUser.username,
+          role: currentUser.role
+        })
+      });
+      const data = await res.json();
+      if (!data.success) {
+        alert('Error: ' + data.error);
+        return;
+      }
+      loadApprovals();
       loadBookings();
+      loadDBStats();
     }
 
     async function updateBookingStatus(bookingId, newStatus) {

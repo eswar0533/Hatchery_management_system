@@ -16,7 +16,7 @@
 
 A shrimp hatchery is a specialized aquaculture facility where shrimp are bred, eggs are hatched, larvae are reared, and healthy, disease-free shrimp seeds (post-larvae) are produced for commercial shrimp farmers.
 
-This repository implements a production-grade, 6-module **Agentic AI Hatchery Management System** modeled after the hands-on engineering pattern of the `DriveReady OPC 2026` framework. It automates technical laboratory monitoring, water quality parameter enforcement, larval feeding transitions (algae, Artemia, artificial diets), batch yield calculations, biosecurity compliance (WSSV, EHP, AHPND), customer bookings, and multi-department workflow routing.
+This repository implements a production-grade, 7-module **Agentic AI Hatchery Management System** modeled after the hands-on engineering pattern of the `DriveReady OPC 2026` framework. It automates technical laboratory monitoring, water quality parameter enforcement, larval feeding transitions (algae, Artemia, artificial diets), batch yield calculations, biosecurity compliance (WSSV, EHP, AHPND), customer bookings, multi-department workflow routing, and **Human-in-the-Loop (HITL) Owner Approval checkpoints** (`interrupt()` & `Command(resume=...)`).
 
 ---
 
@@ -45,6 +45,15 @@ Hatchery_management_system/
 ├── day6/
 │   ├── task6.py                 # Multi-Agent Router Workflow with LangGraph, Specialist Agents & Streaming Execution
 │   └── readme.md                # Day 6 multi-agent state machine, Mermaid diagram & department division of labor
+├── day7/
+│   ├── tools.py                 # Day 7 VS Code dotenv setup, seed pricing & Operations CSV/SQLite persistence
+│   ├── graph.py                 # Day 7 4-node Approval Graph (sales -> owner_approval interrupt -> operations/decline)
+│   ├── app.py                   # Day 7 interactive CLI with thread_id checkpoints & Command(resume=...)
+│   ├── task7.py                 # Day 7 automated 3-scenario demo & entry point
+│   └── readme.md                # Day 7 architecture, VS Code setup, checkpoints & HITL documentation
+├── app.py                       # Unified Enterprise Web Prototype (All Day 1–7 Features, RBAC, HITL Queue, SQLite)
+├── database.py                  # Persistent SQLite database & Day 7 approval checkpoint store
+├── chatbot_engine.py            # Bilingual English & Telugu AI Advisor with Day 7 Draft Extraction & Web Search
 ├── .env.example                 # Environment variable templates
 ├── .gitignore                   # Standard Python Git ignore rules
 ├── requirements.txt             # Project dependencies
@@ -94,6 +103,15 @@ Hatchery_management_system/
   2. `water_and_lab_agent`: Water parameter diagnostics (DO, ammonia, pH), biosecurity, and PCR screening (WSSV, EHP, AHPND).
   3. `sales_agent`: Seed pricing, logistics for AP districts, packing density, and booking registration.
 - Step-by-step streaming execution (`graph.stream`) and Mermaid visual diagrams.
+
+### [Day 7 - Task 7: VS Code Project, Hand-offs & Owner Approval (HITL)](./day7)
+- Transitions from notebook experiments to a clean VS Code project layout (`.venv`, `.env`, `.gitignore`, `tools.py`, `graph.py`, `app.py`).
+- Splits responsibilities into **Sales & Support** (extracts & validates `SeedOrder` via Pydantic, computes INR total & discount) and **Operations** (saves approved orders to `orders.csv` & SQLite).
+- Implements a **4-node Approval Graph** (`START -> sales -> owner_approval -> [operations | decline] -> END`) compiled with a **checkpointer** and `thread_id`.
+- Enforces **Human-in-the-Loop (HITL)** via `interrupt()` and `Command(resume=...)`: no seed booking or discount is ever saved until the hatchery owner approves (`yes`).
+
+### Unified Working Prototype (`app.py`)
+- Integrates all Day 1–7 modules into a single localhost web application (`python app.py`) backed by SQLite (`hatchery.db`) with Admin/Farmer Role-Based Access Control (RBAC), Bilingual English/Telugu Advisor, **Day 7 Owner Approval Queue**, Seed Bookings Manager, Water Quality Guard, Batch Yield Calculator, 16-SOP Library, SQLite Studio, and a 9-case Automated Regression Suite.
 
 ---
 
@@ -179,4 +197,7 @@ python day3/task3.py    # LangChain LCEL & Automated Regression Suite
 python day4/task4.py    # Pydantic Tools & Database Persistence
 python day5/task5.py    # ChromaDB RAG & Multi-Tenant Memory
 python day6/task6.py    # Full Multi-Agent Router Workflow
+python day7/task7.py    # Day 7 Owner Approval Graph (3 Scenarios)
+python day7/app.py      # Day 7 Interactive Owner Approval CLI
+python app.py           # Full Working Web Prototype (All Day 1-7 Features)
 ```

@@ -4,14 +4,18 @@ Supports both English and Telugu (తెలుగు) across Hatchery, Aquacultu
 """
 
 import re
+import uuid
 import urllib.request
 import urllib.parse
 import json
 import html
 from typing import Dict, Any, List
+import database
 from web_search import search_live_internet
 from day2.task2 import SPECIES_CATALOG, WATER_STANDARDS
 from day5.task5 import HATCHERY_SOPS
+from day6.task6 import check_water_parameters
+from day7.graph import extract_seed_order
 
 def detect_language(text: str) -> str:
     """Detects whether user prompt contains Telugu script or English."""
@@ -39,32 +43,98 @@ def answer_hatchery_or_internet_query(message: str, username: str = "farmer") ->
     dept = "Information Desk"
     intent = "general"
 
-    # 1. Booking queries
-    if any(k in msg_lower for k in ["book", "order", "price", "dhara", "rate", "cost", "lakh", "కొనుగోలు", "ధర"]):
+    # 1. Booking queries (Day 7 Sales -> Owner Approval HITL integration)
+    if any(k in msg_lower for k in ["book", "order", "price", "dhara", "rate", "cost", "lakh", "కొనుగోలు", "ధర", "donut"]):
+        # Check if this message contains an actionable order (quantity or explicit booking request)
+        has_order_details = bool(re.search(r"\b\d+(?:\.\d+)?\s*(?:lakhs?|lakh|l\b|donut|cake)", msg_lower)) or (
+            any(w in msg_lower for w in ["book", "order", "need", "want"]) and any(s in msg_lower for s in ["vannamei", "vanna", "monodon", "tiger", "pl10", "pl12", "pl15"])
+        )
+        if has_order_details:
+            dept = "Sales & Support (Day 7 HITL)"
+            intent = "sales_approval"
+            try:
+                order = extract_seed_order(message)
+                order["username"] = username
+                thread_id = f"chat-{uuid.uuid4().hex[:10]}"
+                checkpoint = database.create_approval_checkpoint(
+                    thread_id=thread_id,
+                    username=username,
+                    source="ai_chat",
+                    raw_message=message,
+                    order_dict=order,
+                    summary_line=order["summary_line"],
+                )
+                if lang == "te":
+                    reply = (
+                        f"⏸️ **డ్రాఫ్ట్ ఆర్డర్ సిద్ధం చేయబడింది — యజమాని ఆమోదం కోసం వేచి ఉంది (Owner Approval Paused):**\n\n"
+                        f"• **సారాంశం:** {order['summary_line']}\n"
+                        f"• **Thread ID:** `{thread_id}`\n"
+                        f"• **నియమం:** హేచరీ యజమాని 'Approve' అని నిర్ధారించే వరకు ఈ బుకింగ్ సేవ్ చేయబడదు.\n"
+                        f"• అడ్మిన్ **'Owner Approval (Day 7)'** ట్యాబ్‌లో దీన్ని ఆమోదించగలరు."
+                    )
+                else:
+                    reply = (
+                        f"⏸️ **Draft Seed Order Prepared — Paused at `owner_approval` (`__interrupt__`):**\n\n"
+                        f"• **Hand-off Baton (`SeedOrder`):** {order['summary_line']}\n"
+                        f"• **Checkpoint Thread ID:** `{thread_id}`\n"
+                        f"• **Estimated Total:** ₹{order['total_inr']:,.0f} (Discount: {order['discount_percent']}%)\n"
+                        f"• **Next Step:** Nothing is saved yet. The Hatchery Owner must click **Approve** (`Command(resume='yes')`) in the **Owner Approval (Day 7)** tab to trigger Operations & save to SQLite/CSV."
+                    )
+                return {
+                    "reply": reply,
+                    "department": dept,
+                    "intent": intent,
+                    "language": lang,
+                    "source": "Day 7 Approval Graph",
+                    "checkpoint": checkpoint,
+                }
+            except Exception as e:
+                reply = (
+                    f"⚠️ **Sales Validation Stopped Order Before Owner Approval:**\n\n"
+                    f"{e}\n\n"
+                    f"Please include farmer name, species (`Litopenaeus vannamei` or `Penaeus monodon`), stage (`PL10`/`PL12`/`PL15`), quantity in lakhs, district, and date."
+                )
+                return {"reply": reply, "department": dept, "intent": "sales_validation_error", "language": lang, "source": "Day 7 Pydantic Guardrail"}
+
         dept = "Sales & Logistics Specialist"
         intent = "sales"
         if lang == "te":
             reply = (
                 "🦐 **హనుమాన్ శ్రీ హేచరీస్ - సీడ్ బుకింగ్ & ధర వివరాలు (Hanuman Sri Hatcheries):**\n\n"
-                "• **SPF లిటోపెనియస్ వనామి (L. vannamei PL10 - PL15):** ₹25,000 నుండి ₹32,000 ప్రతి లక్ష సీడ్ కు (స్టేజ్ ని బట్టి).\n"
-                "• **బ్లాక్ టైగర్ రొయ్య (Penaeus monodon PL15):** ₹38,000 నుండి ₹45,000 ప్రతి లక్ష సీడ్ కు.\n"
+                "• **SPF లిటోపెనియస్ వనామి (L. vannamei PL10 - PL15):** ₹35,000 నుండి ₹45,000 ప్రతి లక్ష సీడ్ కు (స్టేజ్ ని బట్టి).\n"
+                "• **బ్లాక్ టైగర్ రొయ్య (Penaeus monodon PL15):** ₹60,000 నుండి ₹75,000 ప్రతి లక్ష సీడ్ కు.\n"
                 "• **రవాణా సౌకర్యం:** కోనసీమ, తూర్పు/పశ్చిమ గోదావరి, బాపట్ల, కృష్ణా, నెల్లూరు జిల్లాల రైతులకు ఆక్సిజన్ ప్యాకింగ్ బాక్సులతో నేరుగా చెరువు వద్దకు పంపిణీ చేయబడును.\n"
-                "• బుకింగ్ కొరకు సైట్ లోని **'Seed Bookings'** ట్యాబ్ ద్వారా ఆర్డర్ చేయవచ్చు లేదా ఫోన్: +91 98480 11223 సంప్రదించండి."
+                "• బుకింగ్ కొరకు చాట్ లో ఉదా: `I need 4 lakhs Vannamei PL12 for Konaseema on 2026-12-24` అని పంపండి లేదా **'Seed Bookings'** ట్యాబ్ వాడండి."
             )
         else:
             reply = (
                 "🦐 **Hanuman Sri Hatcharies - Seed Booking & Pricing Portal:**\n\n"
-                "• **SPF Litopenaeus vannamei (PL10-PL15):** ₹25,000 to ₹32,000 per lakh seed (stage-dependent).\n"
-                "• **Black Tiger (Penaeus monodon PL15):** ₹38,000 to ₹45,000 per lakh seed.\n"
-                "• **Dispatch Coverage:** Oxygenated temperature-controlled carton boxes directly dispatched to farms across Konaseema, East/West Godavari, Krishna, Bapatla, and Nellore.\n"
-                "• You can place an instant booking via the **'Seed Bookings'** tab on this dashboard or call sales hotline: +91 98480 11223."
+                "• **SPF Litopenaeus vannamei (PL10-PL15):** ₹35,000 to ₹45,000 per lakh seed (₹350–₹450 per 1,000 PL).\n"
+                "• **Black Tiger (Penaeus monodon PL15):** ₹60,000 to ₹75,000 per lakh seed.\n"
+                "• **Dispatch Coverage:** Oxygenated temperature-controlled boxes directly dispatched across Konaseema, East/West Godavari, Krishna, Bapatla, and Nellore.\n"
+                "• **Try Day 7 Draft Order here:** Send e.g. `I'm Ravi from Konaseema, phone 9848011223, 3 lakhs Vannamei PL12 for 2026-12-24` to route through Owner Approval!"
             )
         return {"reply": reply, "department": dept, "intent": intent, "language": lang, "source": "Hatchery Sales System"}
 
-    # 2. Water Quality & Emergency Alerts
-    if any(k in msg_lower for k in ["water", "salinity", "ph", "ammonia", "temperature", "నీరు", "ఉష్ణోగ్రత", "సెలైనిటీ", "అమ్మోనియా", "ఆక్సిజన్"]):
+    # 2. Water Quality & Emergency Alerts (Live numeric check if numbers provided)
+    if any(k in msg_lower for k in ["water", "salinity", "ph", "ammonia", "temperature", "do ", "do=", "నీరు", "ఉష్ణోగ్రత", "సెలైనిటీ", "అమ్మోనియా", "ఆక్సిజన్"]):
         dept = "Water Quality & Lab Specialist"
         intent = "water_and_lab"
+        do_m = re.search(r"(?:do|oxygen)[^\d]{0,12}(\d+(?:\.\d+)?)", msg_lower)
+        nh3_m = re.search(r"(?:ammonia|tan|nh3)[^\d]{0,12}(\d+(?:\.\d+)?)", msg_lower)
+        temp_m = re.search(r"(?:temp|temperature)[^\d]{0,12}(\d+(?:\.\d+)?)", msg_lower)
+        sal_m = re.search(r"(?:salinity)[^\d]{0,12}(\d+(?:\.\d+)?)", msg_lower)
+        ph_m = re.search(r"\bph[^\d]{0,10}(\d+(?:\.\d+)?)", msg_lower)
+        if any([do_m, nh3_m, temp_m, sal_m, ph_m]):
+            diag = check_water_parameters(
+                temperature=float(temp_m.group(1)) if temp_m else 29.0,
+                salinity=float(sal_m.group(1)) if sal_m else 31.0,
+                ph=float(ph_m.group(1)) if ph_m else 8.0,
+                do=float(do_m.group(1)) if do_m else 6.0,
+                ammonia=float(nh3_m.group(1)) if nh3_m else 0.04,
+            )
+            reply = f"🧪 **Live Water Parameter Diagnostic (`check_water_parameters`):**\n\n{diag}"
+            return {"reply": reply, "department": dept, "intent": intent, "language": lang, "source": "Day 4/6 Water Lab Tool"}
         if lang == "te":
             reply = (
                 "🧪 **నీటి నాణ్యత ప్రామాణికాలు & పరిష్కారం (Water Quality Lab):**\n\n"

@@ -7,8 +7,9 @@
 import os
 import sys
 
-# Import Day 6 Router workflow
+# Import Day 6 Router workflow & Day 7 HITL Approval workflow
 from day6.task6 import graph
+from day7.app import run_single_order
 
 def banner():
     print("=" * 78)
@@ -21,6 +22,7 @@ def banner():
     print(" • Water Quality Monitoring (DO, Ammonia, pH, Salinity, Temperature)")
     print(" • Disease Biosecurity & PCR Screening (WSSV, EHP, AHPND, Vibrio)")
     print(" • Production Math & Seed Booking for Andhra Pradesh Districts")
+    print(" • Day 7 Owner Approval Mode: prefix with '/approve <order>' or ask to book seeds")
     print(" • English & Telugu (తెలుగు) supported natively")
     print("Type 'exit' or 'quit' to close the assistant.")
     print("-" * 78)
@@ -47,6 +49,18 @@ def main():
             if user_input.lower() in ["exit", "quit", "bye", "q"]:
                 print("\nThank you for consulting Hanuman Sri Hatcharies. Happy Farming!\n")
                 break
+
+            if user_input.lower().startswith("/approve"):
+                order_msg = user_input[len("/approve"):].strip()
+                if not order_msg:
+                    print("Usage: /approve I'm Ravi from Konaseema, 2 lakhs Vannamei PL12 for 2026-12-24")
+                    continue
+                try:
+                    res = run_single_order(order_msg)
+                    print(f"\n[DAY 7 OPERATIONS/DECLINE]:\n{res['reply']}\n")
+                except Exception as e:
+                    print(f"\n[DAY 7 SALES VALIDATION REJECTED]: {e}\n")
+                continue
 
             print("-" * 78)
             for update in graph.stream({"message": user_input, "intent": "", "department": "", "reply": ""}):
