@@ -12,6 +12,14 @@
 
 ---
 
+## Abstract
+
+> Full standalone abstract available in [ABSTRACT.md](./ABSTRACT.md).
+
+Commercial shrimp hatcheries require strict coordination across larval nutrition, water chemistry, PCR biosecurity (WSSV, EHP, AHPND), and farmer seed bookings. This project implements a **7-module Level 3 Multi-Agent Hatchery Management System** for **Hanuman Sri Hatcharies** (Coastal Andhra Pradesh) using Python, LangChain, LangGraph, Pydantic, ChromaDB, and SQLite. It combines bilingual **English & Telugu (`తెలుగు`)** technical advisory, RAG over 16 hatchery SOPs, live water and yield diagnostics, a deterministic Multi-Agent Router, and a **Day 7 Human-in-the-Loop (HITL) Owner Approval Graph** (`interrupt()` + `Command(resume=...)` + persistent checkpoints) so no seed booking or discount is saved without explicit owner approval—unified into a usable RBAC web platform (`app.py`) and CLI (`agent.py`).
+
+---
+
 ## Overview
 
 A shrimp hatchery is a specialized aquaculture facility where shrimp are bred, eggs are hatched, larvae are reared, and healthy, disease-free shrimp seeds (post-larvae) are produced for commercial shrimp farmers.
