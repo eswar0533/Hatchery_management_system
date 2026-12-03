@@ -455,7 +455,7 @@ class HatcheryAppHandler(BaseHTTPRequestHandler):
 # ==============================================================================
 # EMBEDDED SINGLE PAGE APPLICATION (UI) WITH FULL AUTH & RBAC
 # ==============================================================================
-HTML_TEMPLATE = """<!DOCTYPE html>
+HTML_TEMPLATE = r"""<!DOCTYPE html>
 <html lang="en">
 <head>
   <meta charset="UTF-8">
@@ -1506,14 +1506,18 @@ HTML_TEMPLATE = """<!DOCTYPE html>
 
     function sendQuickPrompt(promptText) {
       document.getElementById('chat-input').value = promptText;
-      document.querySelector('#tab-chat form').dispatchEvent(new Event('submit'));
+      handleChatSubmit({ preventDefault: () => {} });
     }
 
     function appendChatMessage(sender, text, role, intent, source) {
       const box = document.getElementById('chat-messages');
       const div = document.createElement('div');
       div.className = 'flex gap-3 ' + (role === 'user' ? 'justify-end' : '');
-      const formatted = text.replace(/\n/g, '<br>');
+      const safeText = String(text || '').replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;');
+      const formatted = safeText
+        .replace(/\*\*(.+?)\*\*/g, '<b>$1</b>')
+        .replace(/`([^`]+)`/g, '<code class="px-1 py-0.5 rounded bg-slate-900 text-cyan-300 font-mono text-[11px]">$1</code>')
+        .replace(/\n/g, '<br>');
       const badge = intent ? `<span class="text-[10px] uppercase font-bold tracking-wider px-2 py-0.5 rounded bg-cyan-500/20 text-cyan-300 ml-2 font-mono">${intent}</span>` : '';
       const srcBadge = source ? `<span class="text-[10px] font-mono px-2 py-0.5 rounded bg-blue-500/20 text-blue-300 ml-1.5"><i class="fa-solid fa-globe text-[9px]"></i> ${source}</span>` : '';
 
@@ -1946,7 +1950,7 @@ def run_server():
 
     print("=" * 75)
     print(f"🦐 HANUMAN SRI HATCHERIES - ENTERPRISE AI AQUACULTURE PLATFORM")
-    print(f"   Server running on http://{HOST}:{PORT}")
+    print(f"   Open in browser: http://localhost:{PORT}  (bound to {HOST}:{PORT})")
     print(f"   Role-Based Auth & Full Admin Access Enabled")
     print(f"   Database: {database.DB_PATH}")
     print("=" * 75)
